@@ -1,0 +1,474 @@
+/* Hoops Lab Live — screens. Vanilla JS: render() rebuilds the view from state; clicks go through data-a actions. */
+(function () {
+  'use strict';
+  const E = window.HLE, DB = window.HLDB;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
+  const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
+  const OUR_DEFAULT = { id: 'whs', name: 'WHS', short: 'WHS', color: '#FF8A8A', ours: true, roster: [] };
+
+  const S = { view: 'home', teams: [], games: [], game: null, events: [], d: null, mode: 'idle', pend: {}, overlay: null, actions: {}, persist: '', setup: null, teamEdit: null, busy: false };
+  function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms || 1800); }
+  function act(fn) { const k = 'a' + Object.keys(S.actions).length; S.actions[k] = fn; return k; }
+  const A = fn => 'data-a="' + act(fn) + '"';
+
+  /* ---------------- data ---------------- */
+  async function loadAll() {
+    S.teams = await DB.all('teams');
+    if (!S.teams.find(t => t.ours)) { await DB.put('teams', OUR_DEFAULT); S.teams = await DB.all('teams'); }
+    S.games = (await DB.all('games')).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  const ourTeam = () => S.teams.find(t => t.ours);
+  async function openGame(id) {
+    const g = await DB.get('games', id); if (!g) return;
+    S.game = g; S.events = await DB.eventsFor(id);
+    S.d = E.replay(g, S.events);
+    S.mode = S.d.tipped || S.events.length ? 'idle' : 'tip'; S.pend = {}; S.overlay = null; S.view = 'live';
+    await DB.put('meta', { key: 'lastGame', value: id });
+    render();
+  }
+  /* write the event to the iPad FIRST, then update the screen */
+  async function add(evs, next) {
+    if (!Array.isArray(evs)) evs = [evs];
+    if (S.d.final && !evs.every(e => e.k === 'final')) { toast('Game is final'); return; }
+    let seq = S.events.length ? S.events[S.events.length - 1].seq : 0;
+    const list = evs.map(e => Object.assign({ id: uid('e'), gameId: S.game.id, seq: ++seq, at: Date.now() }, e));
+    try { for (const ev of list) await DB.put('events', ev); }
+    catch (err) { toast('Could not save. Try again.', 3000); return; }
+    list.forEach(ev => { S.events.push(ev); E.apply(S.d, ev, S.game); });
+    S.mode = next ? next.mode : 'idle'; S.pend = next ? next.pend || {} : {};
+    if (list.some(e => e.k === 'half')) DB.snapshot('halftime').catch(() => {});
+    if (list.some(e => e.k === 'final')) { S.game.status = 'final'; S.game.final = { w: S.d.score.w, o: S.d.score.o }; await DB.put('games', S.game); DB.snapshot('final').catch(() => {}); }
+    render();
+  }
+  async function undo() {
+    const ev = S.events[S.events.length - 1]; if (!ev) return;
+    await DB.del('events', ev.id); S.events.pop();
+    if (ev.k === 'final') { S.game.status = 'live'; delete S.game.final; await DB.put('games', S.game); }
+    S.d = E.replay(S.game, S.events); S.mode = 'idle'; S.pend = {}; toast('Undid: ' + (lastText(ev) || ev.k)); render();
+  }
+  async function deleteEvent(id) {
+    const i = S.events.findIndex(e => e.id === id); if (i < 0) return;
+    const ev = S.events[i];
+    await DB.del('events', id); S.events.splice(i, 1);
+    if (ev.k === 'final') { S.game.status = 'live'; delete S.game.final; await DB.put('games', S.game); }
+    S.d = E.replay(S.game, S.events); toast('Play removed · stats recalculated'); render();
+  }
+  function lastText(ev) { const l = S.d && S.d.log.find(x => x.id === ev.id); return l ? l.text : ''; }
+
+  /* ---------------- helpers for the live screen ---------------- */
+  const col = t => (t === 'w' ? S.game.ours.color : S.game.opp.color);
+  const tint = t => (t === 'w' ? '#3D2226' : '#1D3350');
+  const tn = t => (t === 'w' ? S.game.ours.short : S.game.opp.short);
+  const P = id => S.d.players[id];
+  const tag = p => '#' + p.num + ' ' + p.name;
+  const go = (mode, pend) => { S.mode = mode; S.pend = pend || {}; render(); };
+  const sb = (label, fn, color, extra) => '<button class="sbtn" ' + A(fn) + ' style="border-color:' + (color || '#46566A') + (extra || '') + '">' + esc(label) + '</button>';
+  function timeField(key) {
+    const v = S.pend[key] != null ? S.pend[key] : E.fmtClock(S.d.lastClock);
+    const bump = delta => () => { const s = E.parseClock(S.pend[key] != null ? S.pend[key] : E.fmtClock(S.d.lastClock)) ?? S.d.lastClock; S.pend[key] = E.fmtClock(Math.min(S.d.rules.periodSec, Math.max(0, s + delta))); render(); };
+    return '<span class="row" style="gap:4px;flex:none"><span class="lbl">Time</span><button class="btn sm" ' + A(bump(-15)) + ' aria-label="15 seconds less">−</button><input type="text" inputmode="numeric" data-time="' + key + '" value="' + esc(v) + '" style="width:96px;height:38px;text-align:center;font-family:var(--num);font-size:20px;font-weight:700"><button class="btn sm" ' + A(bump(15)) + ' aria-label="15 seconds more">+</button></span>';
+  }
+  const gtOf = key => { const v = S.pend[key]; return v != null && E.parseClock(v) != null ? E.fmtClock(E.parseClock(v)) : E.fmtClock(S.d.lastClock); };
+
+  /* ---------------- views ---------------- */
+  function render() {
+    S.actions = {};
+    const app = $('#app');
+    if (S.view === 'home') app.innerHTML = vHome();
+    else if (S.view === 'team') app.innerHTML = vTeam();
+    else if (S.view === 'setup') app.innerHTML = vSetup();
+    else if (S.view === 'backup') app.innerHTML = vBackup();
+    else if (S.view === 'live') { app.innerHTML = vLive(); const cb = $('#courtbtn'); if (cb) cb.addEventListener('click', tapCourt); }
+    document.querySelectorAll('[data-time]').forEach(inp => inp.addEventListener('input', () => { S.pend[inp.dataset.time] = inp.value; }));
+    document.querySelectorAll('[data-bind]').forEach(inp => inp.addEventListener('input', () => { const [obj, key] = inp.dataset.bind.split('.'); S[obj][key] = inp.value; }));
+  }
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-a]'); if (!el) return;
+    const fn = S.actions[el.dataset.a]; if (fn) { e.preventDefault(); fn(e); }
+  });
+
+  /* ---------- home ---------- */
+  function vHome() {
+    const our = ourTeam();
+    const games = S.games.map(g => {
+      const opp = g.opp ? g.opp.name : '';
+      const res = g.final ? (g.final.w + '–' + g.final.o) : 'in progress';
+      return '<div class="listrow"><div style="flex:1"><div style="font-weight:700">' + esc(g.ours.short) + ' vs ' + esc(opp) + '</div><div class="small muted">' + esc(g.date) + ' · ' + (g.home ? 'Home' : 'Away') + ' · ' + esc(res) + '</div></div>' +
+        '<button class="btn" ' + A(() => openGame(g.id)) + '>' + (g.status === 'final' ? 'Open' : 'Resume') + '</button>' +
+        '<button class="btn ghost" ' + A(async () => { const evs = await DB.eventsFor(g.id); window.HLPDF.share(g, E.replay(g, evs), g.status === 'final' ? 'final' : 'halftime'); }) + '>PDF</button>' +
+        '<button class="btn warn" ' + A(() => confirmBox('Delete ' + g.ours.short + ' vs ' + opp + ' (' + g.date + ')? This cannot be undone.', async () => { await DB.deleteGame(g.id); await loadAll(); render(); })) + '>Delete</button></div>';
+    }).join('') || '<p class="muted">No games yet.</p>';
+    return '<header class="panel bar hdr"><h1>Hoops Lab Live</h1><span class="small muted">' + storageText() + '</span><span style="margin-left:auto" class="row">' +
+      '<button class="btn" ' + A(() => { S.teamEdit = { id: our.id, text: rosterText(our), name: our.name, short: our.short, color: our.color, ours: true }; S.view = 'team'; render(); }) + '>' + esc(our.short) + ' roster (' + our.roster.length + ')</button>' +
+      '<button class="btn" ' + A(() => { S.view = 'backup'; render(); }) + '>Backup &amp; restore</button>' +
+      '<button class="btn pri" ' + A(startSetup) + '>New game</button></span></header>' +
+      '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:8px">' +
+      (our.roster.length < 5 ? '<div class="listrow" style="border-color:var(--amber)"><div style="flex:1">Add the ' + esc(our.short) + ' roster first (at least 5 players), or try the app with sample teams.</div><button class="btn" ' + A(demoGame) + '>Try a sample game</button></div>' : '') +
+      '<h2 style="margin-top:6px">Games</h2>' + games +
+      '<h2 style="margin-top:10px">Opponents</h2>' + (S.teams.filter(t => !t.ours).map(t => '<div class="listrow"><span class="sw" style="background:' + t.color + '"></span><div style="flex:1;font-weight:700">' + esc(t.name) + ' <span class="small muted">' + t.roster.length + ' players</span></div><button class="btn" ' + A(() => { S.teamEdit = { id: t.id, text: rosterText(t), name: t.name, short: t.short, color: t.color, ours: false }; S.view = 'team'; render(); }) + '>Edit</button></div>').join('') || '<p class="muted">Opponents are added when you set up a game.</p>') +
+      '</div>';
+  }
+  function storageText() { return S.persist === 'granted' ? 'Offline ready · storage protected' : S.persist === 'denied' ? 'Offline ready · add to Home Screen to protect storage' : 'Offline ready'; }
+  function rosterText(t) { return t.roster.map(p => p.num + ' ' + p.name).join('\n'); }
+  function parseRoster(teamId, text) {
+    const out = [], seen = new Set();
+    text.split(/\n|,/).map(s => s.trim()).filter(Boolean).forEach(line => {
+      const parts = line.split(/\s+/);
+      if (parts.length > 1 && parts.every(x => /^\d{1,2}$/.test(x))) { parts.forEach(n => { if (!seen.has(n)) { seen.add(n); out.push({ id: teamId + '-' + n, num: n, name: '' }); } }); return; }
+      const m = line.match(/^#?(\d{1,2})\s*(.*)$/); if (!m || seen.has(m[1])) return;
+      seen.add(m[1]); out.push({ id: teamId + '-' + m[1], num: m[1], name: m[2].trim() });
+    });
+    return out;
+  }
+  function confirmBox(text, yes) {
+    S.overlayHome = true;
+    const app = $('#app');
+    const div = document.createElement('div');
+    div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50';
+    div.innerHTML = '<div class="panel" style="padding:20px;max-width:460px;display:flex;flex-direction:column;gap:14px"><div style="font-size:16px">' + esc(text) + '</div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-x="no">Cancel</button><button class="btn warn" data-x="yes">Yes</button></div></div>';
+    div.addEventListener('click', ev => { const b = ev.target.closest('[data-x]'); if (!b) return; div.remove(); if (b.dataset.x === 'yes') yes(); });
+    app.appendChild(div);
+  }
+
+  /* ---------- team / roster editor ---------- */
+  function vTeam() {
+    const t = S.teamEdit;
+    return '<header class="panel bar hdr"><h1>' + esc(t.ours ? 'Our roster' : 'Opponent') + '</h1><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + A(saveTeam) + '>Save</button></span></header>' +
+      '<div class="scroll grid2" style="flex:1">' +
+      '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px"><label class="lbl">Team name<input type="text" data-bind="teamEdit.name" value="' + esc(t.name) + '" style="width:100%;margin-top:6px"></label>' +
+      '<label class="lbl">Short name (on buttons)<input type="text" data-bind="teamEdit.short" value="' + esc(t.short) + '" maxlength="5" style="width:100%;margin-top:6px"></label>' +
+      '<div class="lbl">Color</div><div class="row">' + (t.ours ? ['#FF8A8A', '#FF6F6F', '#F7A1A1'] : OPP_COLORS).map(c => '<button class="swatch' + (t.color === c ? ' on' : '') + '" style="background:' + c + '" aria-label="Color ' + c + '" ' + A(() => { t.color = c; render(); }) + '></button>').join('') + '</div></div>' +
+      '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:10px"><div class="lbl">Roster · one player per line: number then name</div><textarea data-bind="teamEdit.text" rows="14" placeholder="3 Brooks&#10;11 Hale&#10;23 Price">' + esc(t.text) + '</textarea><div class="small muted">Opponent numbers only is fine: "1 4 10 21 33". Changes apply to new games; past games keep the roster they were played with.</div></div></div>';
+  }
+  async function saveTeam() {
+    const t = S.teamEdit;
+    const team = S.teams.find(x => x.id === t.id) || { id: t.id, ours: t.ours };
+    team.name = (t.name || '').trim() || team.name || 'Team'; team.short = ((t.short || '').trim() || team.name.slice(0, 3)).toUpperCase(); team.color = t.color;
+    team.roster = parseRoster(team.id, t.text || '');
+    await DB.put('teams', team); await loadAll(); S.view = 'home'; render(); toast('Saved');
+  }
+
+  /* ---------- game setup ---------- */
+  function startSetup() {
+    const our = ourTeam();
+    if (our.roster.length < 5) { toast('Add at least 5 players to the ' + our.short + ' roster first'); return; }
+    const opps = S.teams.filter(t => !t.ours);
+    S.setup = { date: localDate(), home: true, oppId: opps[0] ? opps[0].id : 'new', newName: '', newShort: '', newColor: '#4C9AFF', newText: '', startW: our.roster.slice(0, 5).map(p => p.id), startO: [] };
+    S.view = 'setup'; render();
+  }
+  function vSetup() {
+    const s = S.setup, our = ourTeam(), opps = S.teams.filter(t => !t.ours);
+    const opp = opps.find(t => t.id === s.oppId);
+    const oppRoster = opp ? opp.roster : parseRoster('new', s.newText || '');
+    if (!opp) s.startO = s.startO.filter(id => oppRoster.find(p => p.id === id));
+    const togs = (roster, key, color) => roster.map(p => { const on = s[key].includes(p.id); return '<button class="tog" style="' + (on ? 'border:2px solid ' + color + ';background:' + (key === 'startW' ? '#3D2226' : '#1D3350') : '') + '" ' + A(() => { const a = s[key]; const i = a.indexOf(p.id); if (i >= 0) a.splice(i, 1); else if (a.length < 5) a.push(p.id); render(); }) + '>' + esc(p.num) + '</button>'; }).join('');
+    const oppColor = opp ? opp.color : s.newColor;
+    const ready = s.startW.length === 5 && s.startO.length === 5;
+    return '<header class="panel bar hdr"><h1>New game</h1><span class="small muted">WIAA rules · two 18-minute halves · 1-and-1 at 7, double bonus at 10</span><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + (ready ? '' : 'disabled ') + A(createGame) + '>Start game</button></span></header>' +
+      '<div class="scroll grid2" style="flex:1">' +
+      '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px">' +
+      '<div class="row"><label class="lbl">Date<br><input type="date" data-bind="setup.date" value="' + esc(s.date) + '" style="margin-top:6px"></label><span style="flex:1"></span>' +
+      '<button class="btn" style="' + (s.home ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.home = true; render(); }) + '>Home</button><button class="btn" style="' + (!s.home ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.home = false; render(); }) + '>Away</button></div>' +
+      '<div class="lbl">Opponent</div><div class="row">' + opps.map(t => '<button class="btn" style="' + (s.oppId === t.id ? 'border:2px solid ' + t.color : '') + '" ' + A(() => { s.oppId = t.id; s.startO = []; render(); }) + '>' + esc(t.name) + '</button>').join('') +
+      '<button class="btn" style="' + (s.oppId === 'new' ? 'border:2px solid var(--ink)' : '') + '" ' + A(() => { s.oppId = 'new'; s.startO = []; render(); }) + '>+ New opponent</button></div>' +
+      (s.oppId === 'new' ? '<div class="row"><input type="text" placeholder="Opponent name" data-bind="setup.newName" value="' + esc(s.newName) + '" style="flex:1"><input type="text" placeholder="Short" maxlength="5" data-bind="setup.newShort" value="' + esc(s.newShort) + '" style="width:100px"></div>' +
+        '<div class="lbl">Their color</div><div class="row">' + OPP_COLORS.map(c => '<button class="swatch' + (s.newColor === c ? ' on' : '') + '" style="background:' + c + '" aria-label="Color ' + c + '" ' + A(() => { s.newColor = c; render(); }) + '></button>').join('') + '</div>' +
+        '<div class="lbl">Their roster (numbers are enough)</div><textarea data-bind="setup.newText" rows="5" placeholder="1 4 10 21 33 2 14">' + esc(s.newText) + '</textarea><button class="btn sm" ' + A(() => render()) + '>Update starter buttons</button>' : '') +
+      '</div>' +
+      '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px">' +
+      '<div class="lbl">' + esc(our.short) + ' starters (' + s.startW.length + '/5)</div><div class="row">' + togs(our.roster, 'startW', our.color) + '</div>' +
+      '<div class="lbl">Opponent starters (' + s.startO.length + '/5)</div><div class="row">' + (oppRoster.length ? togs(oppRoster, 'startO', oppColor) : '<span class="muted small">Add their roster first</span>') + '</div>' +
+      '<div class="small muted">Colors: ' + esc(our.short) + ' is light red; pick the opponent color at left (or edit it later from Home).</div></div></div>';
+  }
+  async function createGame() {
+    const s = S.setup, our = ourTeam();
+    if (s.oppId === 'new' && !s.newName.trim()) { toast('Enter the opponent name'); return; }
+    let opp = S.teams.find(t => t.id === s.oppId);
+    if (!opp) {
+      const id = uid('t');
+      const name = s.newName.trim();
+      opp = { id, name, short: (s.newShort.trim() || name.slice(0, 3)).toUpperCase(), color: s.newColor, ours: false, roster: [] };
+      opp.roster = parseRoster(id, s.newText || '');
+      const map = {}; parseRoster('new', s.newText || '').forEach((p, i) => { map[p.id] = opp.roster[i].id; });
+      s.startO = s.startO.map(x => map[x] || x);
+      await DB.put('teams', opp);
+    }
+    const g = { id: uid('g'), date: s.date, home: s.home, rules: 'WIAA', status: 'live', createdAt: Date.now(),
+      ours: { id: our.id, name: our.name, short: our.short, color: our.color, roster: our.roster.map(p => Object.assign({}, p)) },
+      opp: { id: opp.id, name: opp.name, short: opp.short, color: opp.color, roster: opp.roster.map(p => Object.assign({}, p)) },
+      starters: { w: s.startW.slice(), o: s.startO.slice() } };
+    await DB.put('games', g); await loadAll(); openGame(g.id);
+  }
+  async function demoGame() {
+    const w = { id: 'whs', name: 'WHS', short: 'WHS', color: '#FF8A8A', ours: true, roster: [['3', 'Brooks'], ['11', 'Hale'], ['23', 'Price'], ['32', 'Okafor'], ['44', 'Lindqvist'], ['5', 'Carter'], ['15', 'Reyes'], ['12', 'Novak'], ['20', 'Bauer']].map(([n, nm]) => ({ id: 'whs-' + n, num: n, name: nm })) };
+    const o = { id: 'sample-eb', name: 'Eastbrook (sample)', short: 'EBE', color: '#4C9AFF', ours: false, roster: [['1', 'Daniels'], ['4', 'Wells'], ['10', 'Foster'], ['21', 'Mills'], ['33', 'Kowalski'], ['2', 'Grant'], ['14', 'Harmon']].map(([n, nm]) => ({ id: 'sample-eb-' + n, num: n, name: nm })) };
+    const ourNow = ourTeam();
+    if (ourNow.roster.length < 5) await DB.put('teams', w);
+    await DB.put('teams', o); await loadAll();
+    const our = ourTeam();
+    const g = { id: uid('g'), date: localDate(), home: true, rules: 'WIAA', status: 'live', createdAt: Date.now(), sample: true,
+      ours: { id: our.id, name: our.name, short: our.short, color: our.color, roster: our.roster.map(p => Object.assign({}, p)) },
+      opp: { id: o.id, name: o.name, short: o.short, color: o.color, roster: o.roster.map(p => Object.assign({}, p)) },
+      starters: { w: our.roster.slice(0, 5).map(p => p.id), o: o.roster.slice(0, 5).map(p => p.id) } };
+    await DB.put('games', g); await loadAll(); openGame(g.id);
+  }
+
+  /* ---------- backup ---------- */
+  function vBackup() {
+    return '<header class="panel bar hdr"><h1>Backup &amp; restore</h1><span style="margin-left:auto"><button class="btn" ' + A(() => { S.view = 'home'; render(); }) + '>Done</button></span></header>' +
+      '<div class="scroll grid2" style="flex:1"><div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px"><h2>Save a backup file</h2><p class="muted" style="margin:0">One file with every roster, game and play. Save it to "On My iPad" in Files, or to a USB-C drive. It never leaves the iPad unless you send it.</p><button class="btn pri" ' + A(exportBackup) + '>Save backup file</button>' +
+      '<p class="small muted" style="margin:0">The app also keeps its own copies at every halftime and final (last 10).</p><div id="snaps"></div></div>' +
+      '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px"><h2>Restore</h2><p class="muted" style="margin:0">Pick a backup file. Games already on this iPad are kept; matching ones are replaced by the file\'s copy.</p><label class="btn" style="display:flex;align-items:center;justify-content:center">Choose backup file<input type="file" accept=".json,application/json" id="restoreFile" hidden></label></div></div>';
+  }
+  async function exportBackup() {
+    const data = await DB.exportAll();
+    const name = 'hoopslab-backup-' + localDate() + '.json';
+    window.HLPDF.shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name);
+  }
+  document.addEventListener('change', async e => {
+    if (e.target.id === 'restoreFile' && e.target.files[0]) {
+      try { const data = JSON.parse(await e.target.files[0].text()); await DB.importAll(data, false); await loadAll(); toast('Backup restored'); S.view = 'home'; render(); }
+      catch (err) { toast('Could not read that file: ' + err.message, 3500); }
+    }
+  });
+
+  /* ---------- live tracker ---------- */
+  function tapCourt(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(-25, Math.min(25, -25.5 + (e.clientX - r.left) / r.width * 51));
+    const y = Math.max(0, Math.min(47, -0.5 + (e.clientY - r.top) / r.height * 48));
+    if (['idle', 'pop', 'tip', 'defMenu'].includes(S.mode)) go('pop', { spot: { x, y }, contest: null });
+    else if (S.mode === 'rebSpot') go('rebWho', Object.assign({}, S.pend, { reb: { x, y } }));
+  }
+  function shoot(pid) {
+    const p = S.pend, three = p.quick ? p.quick === 3 : E.isThree(p.spot.x, p.spot.y);
+    const ev = { k: 'shot', pid, x: p.spot ? +p.spot.x.toFixed(2) : null, y: p.spot ? +p.spot.y.toFixed(2) : null, three, made: !!p.make, contest: p.contest || null, blocked: !!p.blocked };
+    add(ev, p.make ? { mode: 'assist', pend: { shooter: pid } } : p.blocked ? { mode: 'blkWho', pend: { shooter: pid } } : { mode: 'rebSpot', pend: {} });
+  }
+  function pickPlayer(id) {
+    const d = S.d, p = P(id), m = S.mode, pend = S.pend;
+    if (m === 'idle' || m === 'defMenu') { if (p.t === 'w') go('defMenu', { pid: id }); return; }
+    if (m === 'shooter') { if (p.t === d.poss) shoot(id); return; }
+    if (m === 'assist') { const sh = P(pend.shooter); if (p.t === sh.t && id !== pend.shooter) add({ k: 'ast', pid: id }); return; }
+    if (m === 'blkWho') { if (p.t !== d.poss) add({ k: 'blk', pid: id }, { mode: 'rebSpot', pend: {} }); return; }
+    if (m === 'rebWho') { const oppO = p.t === 'o' && d.poss === 'o'; add({ k: 'reb', pid: id, team: p.t, x: pend.reb ? +pend.reb.x.toFixed(2) : null, y: pend.reb ? +pend.reb.y.toFixed(2) : null }, oppO ? { mode: 'boxout', pend: {} } : null); return; }
+    if (m === 'boxout') { if (p.t === 'w') add({ k: 'boxout', pid: id }); return; }
+    if (m === 'ftWho') { if (pend.fouledTeam && p.t !== pend.fouledTeam) return; prepFT(id); return; }
+    if (m === 'toWho') { if (p.t === d.poss) go('toType', { pid: id }); return; }
+    if (m === 'toStealer') { if (p.t !== d.poss) add({ k: 'to', pid: pend.pid, ty: pend.ty, stealer: id }); return; }
+    if (m === 'chargeBy') { if (p.t === pend.victims) add({ k: 'charge', pid: id }); return; }
+    if (m === 'foulWho') { go('foulType', { pid: id, team: p.t, gt: pend.gt }); return; }
+    if (m === 'ftAst') { if (p.t === 'w' && id !== pend.shooter) add({ k: 'ftast', pid: id }, pend.thenReb ? { mode: 'rebSpot', pend: {} } : null); return; }
+  }
+  function prepFT(id) {
+    const pend = S.pend, ls = S.d.lastShot;
+    if (pend.shooting && pend.expected >= 2 && ls && !ls.made && ls.open && ls.pid === id) { go('ftShots', Object.assign({}, pend, { shooter: id, seq: [], erase: true, expected: ls.three ? 3 : 2 })); return; }
+    go('ftShots', Object.assign({}, pend, { shooter: id, seq: [] }));
+  }
+  function finishFT(seq) {
+    const pend = S.pend, sh = P(pend.shooter);
+    const made = seq.reduce((a, b) => a + b, 0), lastMiss = seq[seq.length - 1] === 0;
+    let next = null;
+    if (made > 0 && sh.t === 'w' && !pend.tech) next = { mode: 'ftAst', pend: { shooter: sh.id, thenReb: lastMiss } };
+    else if (lastMiss && !pend.tech) next = { mode: 'rebSpot', pend: {} };
+    add({ k: 'ft', pid: sh.id, seq, label: pend.label || '', tech: !!pend.tech, erase: !!pend.erase, andOne: pend.expected === 1 && pend.shooting }, next);
+  }
+  function recordFoul(ty) {
+    const pend = S.pend, d = S.d;
+    const next = E.foulNext(d, pend.team, ty);
+    const ev = { k: 'foul', pid: pend.pid || null, team: pend.team, ty, gt: gtOf('gt') };
+    let nx = null;
+    if (next) {
+      if (next.mode === 'chargeBy') nx = pend.pid ? { mode: 'chargeBy', pend: { victims: next.victims } } : null;
+      else nx = { mode: next.mode, pend: next };
+    }
+    if (pend.pid && P(pend.pid).pf + 1 >= d.rules.foulOut) toast(tag(P(pend.pid)) + ' has fouled out', 3000);
+    add(ev, nx);
+  }
+  function vLive() {
+    const d = S.d, g = S.game, m = S.mode, pend = S.pend;
+    const activeTeams = { shooter: [d.poss], assist: pend.shooter ? [P(pend.shooter).t] : null, blkWho: [E.other(d.poss)], rebWho: ['w', 'o'], boxout: ['w'], ftWho: pend.fouledTeam ? [pend.fouledTeam] : ['w', 'o'], toWho: [d.poss], toStealer: [E.other(d.poss)], chargeBy: [pend.victims], foulWho: ['w', 'o'], ftAst: ['w'] }[m];
+    const chips = t => d.on[t].map(id => {
+      const p = P(id), live = activeTeams ? activeTeams.includes(t) : true;
+      const last = p.recent.slice(-4), mk = last.reduce((a, b) => a + b, 0);
+      const trouble = p.pf >= d.rules.trouble || (d.half === 1 && p.pf >= d.rules.troubleFirst);
+      let badge = '', bc = 'var(--ink2)';
+      if (p.pf >= d.rules.foulOut) { badge = 'FOULED OUT'; bc = 'var(--amber)'; }
+      else if (trouble) { badge = p.pf + ' PF · foul trouble'; bc = 'var(--amber)'; }
+      else if (last.length >= 3 && mk >= 3) { badge = '▲ HOT ' + mk + ' of last ' + last.length; bc = col(t); }
+      else if (last.length >= 4 && mk === 0) badge = '▼ 0 of last 4';
+      const sel = m === 'defMenu' && pend.pid === id;
+      const hl = sel || (activeTeams && live);
+      const border = hl ? '3px solid ' + col(t) : trouble ? '2px solid var(--amber)' : '1px solid var(--line)';
+      return '<button class="pchip" style="border:' + border + ';background:' + (hl ? tint(t) : 'var(--s1)') + ';opacity:' + (activeTeams && !live ? .35 : 1) + '" ' + A(() => pickPlayer(id)) + '><span class="n">' + esc(p.num) + '</span><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="nm">' + esc(p.name || ('#' + p.num)) + '</span><span class="ln">' + p.pts + ' pts · ' + p.reb + ' reb · ' + p.pf + ' PF</span><span class="bd" style="color:' + bc + '">' + esc(badge) + '</span></span></button>';
+    }).join('');
+    // court markers
+    const showT = ['rebSpot', 'rebWho', 'blkWho'].includes(m) && d.shots.length ? d.shots[d.shots.length - 1].t : d.poss;
+    const pos = (x, y) => 'left:' + ((x + 25.5) / 51 * 100).toFixed(2) + '%;top:' + ((y + 0.5) / 48 * 100).toFixed(2) + '%;';
+    let marks = d.shots.filter(s => s.t === showT && s.half === d.half && s.x != null).map(s => s.made ? '<span class="mk" style="' + pos(s.x, s.y) + 'width:14px;height:14px;border-radius:50%;background:' + col(s.t) + '"></span>' : '<span class="mk" style="' + pos(s.x, s.y) + 'color:' + col(s.t) + ';font-size:17px;font-weight:900;line-height:1">✕</span>').join('');
+    marks += d.rebs.filter(r => r.half === d.half && r.off && r.t === showT).map(r => '<span class="mk" style="' + pos(r.x, r.y) + 'width:18px;height:18px;border-radius:4px;background:var(--amber);color:#0E141B;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center">R</span>').join('');
+    const sp = pend.spot || pend.reb;
+    if (sp && (m === 'pop' || m === 'rebWho')) marks += '<span class="mk" style="' + pos(sp.x, sp.y) + 'width:28px;height:28px;border-radius:50%;border:3px solid #fff"></span>';
+    let pop = '';
+    if (m === 'pop') {
+      const px = (pend.spot.x + 25.5) / 51, py = (pend.spot.y + 0.5) / 48;
+      const st = 'left:clamp(6px, calc(' + (px * 100).toFixed(1) + '% - 145px), calc(100% - 296px));' + (py > 0.5 ? 'bottom:calc(' + ((1 - py) * 100).toFixed(1) + '% + 24px);' : 'top:calc(' + (py * 100).toFixed(1) + '% + 24px);');
+      const three = E.isThree(pend.spot.x, pend.spot.y);
+      pop = '<div class="pop" style="' + st + '"><span class="small muted">' + esc(tn(d.poss)) + ' shot · ' + esc(E.zoneName(pend.spot.x, pend.spot.y)) + ' · ' + (three ? '3PT' : '2PT') + '</span>' +
+        '<div class="row" style="flex-wrap:nowrap">' + ['Open', 'Contested'].map(c => '<button class="btn sm" style="flex:1;' + (pend.contest === c ? 'border:2px solid var(--ink);background:var(--line)' : 'background:transparent') + '" ' + A(() => { pend.contest = pend.contest === c ? null : c; render(); }) + '>' + c + '</button>').join('') + '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"><button class="bigb" style="border:none;background:' + col(d.poss) + ';color:#0E141B" ' + A(() => go('shooter', Object.assign({}, pend, { make: true }))) + '>Make</button><button class="bigb" ' + A(() => go('shooter', Object.assign({}, pend, { make: false }))) + '>Miss</button><button class="bigb" style="font-size:15px" ' + A(() => go('shooter', Object.assign({}, pend, { make: false, blocked: true }))) + '>Blocked</button></div>' +
+        '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
+    }
+    if (m === 'quick') pop = '<div class="pop" style="left:50%;top:50%;transform:translate(-50%,-50%);width:320px"><span class="small muted">' + esc(tn(d.poss)) + ' shot without a spot</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+      [[2, true], [3, true], [2, false], [3, false]].map(([v, mk]) => '<button class="bigb" style="' + (mk ? 'border:none;background:' + col(d.poss) + ';color:#0E141B' : '') + '" ' + A(() => go('shooter', { quick: v, make: mk })) + '>' + v + 'PT ' + (mk ? 'make' : 'miss') + '</button>').join('') + '</div><button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
+    // defense menu
+    let defMenu = '';
+    if (m === 'defMenu') {
+      const dp = P(pend.pid);
+      const rec = (k, r) => () => add(r ? { k, pid: dp.id, r } : { k, pid: dp.id });
+      const grid = (list, k) => '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">' + list.map(([lab, r]) => '<button class="mbtn" style="border:1px solid ' + (r === 'good' ? col('w') : 'var(--amber)') + '" ' + A(rec(k, r)) + '>' + lab + '</button>').join('') + '</div>';
+      defMenu = '<div class="defmenu" style="border:2px solid ' + col('w') + '"><span style="font-weight:800;font-size:16px">' + esc(tag(dp)) + ' · defense (' + esc(d.ourD) + ')</span><button class="mbtn" style="border:2px solid ' + col('w') + ';background:#3D2226" ' + A(rec('defl')) + '>Deflection</button><span class="lbl">On-ball</span>' + grid(E.OB_RESULTS, 'ob') + '<span class="lbl">Closeout</span>' + grid(E.CO_RESULTS, 'co') + '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
+    }
+    const banners = { tip: 'Opening tip: who won it?', shooter: 'Tap the ' + tn(d.poss) + ' shooter', assist: 'Assist? Tap the passer, or None', blkWho: 'Who blocked it?', rebSpot: 'Tap where the rebound was secured', rebWho: 'Who got the rebound?', boxout: 'Missed box-out? (optional)', ftCount: 'Shooting foul: how many free throws?', ftWho: pend.fouledTeam ? 'Who was fouled? (' + tn(pend.fouledTeam) + ' shoots)' : 'Who is shooting?', ftAst: 'FT assist? (optional)', toWho: 'Who turned it over? (' + tn(d.poss) + ')', toType: 'Turnover type', toStealer: 'Who caused it? (' + tn(E.other(d.poss)) + ')', chargeBy: 'Charge taken by? (optional)', foulWho: 'Who fouled? (or team foul below)', foulType: 'Foul type' };
+    const banner = banners[m] ? '<div class="banner"><span>' + esc(banners[m]) + '</span>' + (m === 'rebSpot' ? '<button style="border:1px solid #0E141B;background:transparent" ' + A(() => go('rebWho', { reb: null })) + '>Skip spot</button>' : '') + (m !== 'tip' ? '<button style="border:none;background:#0E141B;color:#fff" ' + A(() => go('idle')) + '>' + (['assist', 'boxout', 'chargeBy', 'ftAst'].includes(m) ? 'Skip' : 'Cancel') + '</button>' : '') + '</div>' : '';
+    // strip
+    let strip = '';
+    if (m === 'assist') strip = '<b>Assist</b><span class="muted">tap the passer at the side ·</span>' + sb('None', () => go('idle'));
+    else if (m === 'blkWho') strip = '<b>Block</b>' + sb('Unknown', () => go('rebSpot', {}));
+    else if (m === 'rebWho') strip = '<b>Team rebound</b>' + sb(tn('w') + ' team', () => add({ k: 'reb', pid: null, team: 'w', x: pend.reb ? pend.reb.x : null, y: pend.reb ? pend.reb.y : null }), col('w')) + sb(tn('o') + ' team', () => add({ k: 'reb', pid: null, team: 'o', x: pend.reb ? pend.reb.x : null, y: pend.reb ? pend.reb.y : null }, d.poss === 'o' ? { mode: 'boxout', pend: {} } : null), col('o')) + '<span class="muted">or tap a player</span>';
+    else if (m === 'boxout') strip = '<b>Missed box-out by</b><span class="muted">tap the ' + esc(tn('w')) + ' player, or</span>' + sb('No one', () => go('idle'));
+    else if (m === 'ftCount') {
+      const ft = n => () => go('ftWho', { fouledTeam: pend.fouledTeam, expected: n, shooting: true, label: n === 1 ? 'and-one' : n + ' shots' });
+      strip = '<b>Free throws</b>' + sb('2 shots (missed 2)', ft(2), col(pend.fouledTeam)) + sb('3 shots (missed 3)', ft(3), col(pend.fouledTeam)) + sb('And-one (1)', ft(1), col(pend.fouledTeam)) + sb('Cancel', () => go('idle'));
+    } else if (m === 'ftShots') {
+      const sh = P(pend.shooter), seq = pend.seq, exp = pend.expected;
+      const addv = v => () => { const ns = seq.concat([v]); if ((pend.oneAndOne && ns.length === 1 && v === 0) || ns.length >= exp) finishFT(ns); else go('ftShots', Object.assign({}, pend, { seq: ns })); };
+      strip = '<b>' + esc(tag(sh)) + ' FT (' + (pend.oneAndOne ? '1-and-1' : exp + ' shot' + (exp > 1 ? 's' : '')) + '): ' + (seq.length ? seq.map(v => (v ? '✓' : '✗')).join(' ') : '—') + '</b>' + sb('✓ Made', addv(1), col(sh.t), ';min-width:120px') + sb('✗ Missed', addv(0), null, ';min-width:120px') + sb('Cancel', () => go('idle'));
+    } else if (m === 'ftAst') strip = '<b>FT assist</b><span class="muted">tap the passer, or</span>' + sb('None', () => go(pend.thenReb ? 'rebSpot' : 'idle'));
+    else if (m === 'toType') strip = '<b>Turnover #' + esc(P(pend.pid).num) + '</b>' + E.TO_TYPES.map(([ty, kind]) => sb(ty, () => {
+      if (kind === 'steal' || kind === 'pass') go('toStealer', { pid: pend.pid, ty, kind });
+      else if (kind === 'off') go('foulType', { pid: pend.pid, team: P(pend.pid).t, fromTO: true });
+      else add({ k: 'to', pid: pend.pid, ty, stealer: null });
+    }, kind === 'steal' || kind === 'pass' ? col(E.other(d.poss)) : null)).join('') + sb('Cancel', () => go('idle'));
+    else if (m === 'toStealer') strip = '<b>' + esc(pend.ty) + ' · caused by</b>' + (pend.kind === 'pass' ? sb('No steal · out of bounds', () => add({ k: 'to', pid: pend.pid, ty: pend.ty + ', out of bounds', stealer: null })) : '') + sb('Team / unsure', () => add({ k: 'to', pid: pend.pid, ty: pend.ty, stealer: 'team' })) + sb('Cancel', () => go('idle'));
+    else if (m === 'chargeBy') strip = '<b>Charge taken by</b><span class="muted">tap the defender, or</span>' + sb('Skip', () => go('idle'));
+    else if (m === 'foulWho') {
+      const benchT = t => () => add({ k: 'foul', pid: null, team: t, ty: 'Technical', bench: true, gt: gtOf('gt') }, { mode: 'ftWho', pend: { fouledTeam: E.other(t), expected: 2, tech: true, label: 'technical' } });
+      strip = timeField('gt') + '<b style="margin-left:8px">Team foul</b>' + sb(tn('w') + ' bench / coach T', benchT('w'), col('w')) + sb(tn('o') + ' bench / coach T', benchT('o'), col('o')) + sb('Unknown ' + tn('w'), () => go('foulType', { team: 'w', gt: pend.gt })) + sb('Unknown ' + tn('o'), () => go('foulType', { team: 'o', gt: pend.gt })) + sb('Cancel', () => go('idle'));
+    } else if (m === 'foulType') {
+      const types = pend.fromTO ? ['Offensive / charge'] : E.FOUL_TYPES;
+      const tfNow = d.tf[pend.team] + 1;
+      const note = pend.team !== d.poss ? (tfNow >= d.rules.bonus2 ? 'common = double bonus' : tfNow >= d.rules.bonus1 ? 'common = 1-and-1' : (d.rules.bonus1 - tfNow) + ' more to bonus') : '';
+      strip = timeField('gt') + '<b style="margin-left:8px">' + (pend.pid ? esc(tag(P(pend.pid))) : esc(tn(pend.team)) + ' unknown') + '</b>' + types.map(ty => sb(ty, () => recordFoul(ty))).join('') + sb('Cancel', () => go('idle')) + '<span class="muted">' + esc(note) + '</span>';
+    } else if (m === 'timeout') {
+      const tt = (t, i, label) => sb(label + ' (' + d.tos[t][i] + ')', () => { if (d.tos[t][i] <= 0) { toast('None left'); return; } add({ k: 'timeout', team: t, kind: i, gt: gtOf('gt') }); }, col(t));
+      strip = timeField('gt') + tt('w', 0, tn('w') + ' full') + tt('w', 1, tn('w') + ' 30s') + tt('o', 0, tn('o') + ' full') + tt('o', 1, tn('o') + ' 30s') + sb('Cancel', () => go('idle'));
+    } else if (m === 'tip') strip = '<b>Opening tip won by</b>' + sb(g.ours.short, () => add({ k: 'tip', team: 'w' }), col('w')) + sb(g.opp.short, () => add({ k: 'tip', team: 'o' }), col('o')) + '<span class="muted">sets the possession arrow</span>';
+    else strip = '<b style="color:var(--ink)">Last:</b>' + d.log.slice(-4).reverse().map(l => '<span class="ev">' + esc(l.text) + '</span>').join('') + (d.log.length ? '' : '<span>Nothing logged yet</span>');
+    // header
+    const tf = d.tf, R = d.rules;
+    const bonus = t => (tf[E.other(t)] >= R.bonus2 ? tn(t) + ' in double bonus' : tf[E.other(t)] >= R.bonus1 ? tn(t) + ' shooting 1-and-1' : '');
+    const bonusText = [bonus('w'), bonus('o')].filter(Boolean).join(' · ') || 'Bonus at ' + R.bonus1 + ' · double at ' + R.bonus2;
+    const hdr = '<header class="panel bar hdr">' +
+      '<span class="sw" style="background:' + col('w') + '"></span><div style="line-height:1.15"><div class="lbl">' + esc(g.ours.short) + '</div><div class="small muted">' + d.tos.w[0] + ' full · ' + d.tos.w[1] + ' 30s</div></div><span class="score">' + d.score.w + '</span>' +
+      '<span class="muted">–</span><span class="score">' + d.score.o + '</span><div style="line-height:1.15"><div class="lbl">' + esc(g.opp.short) + '</div><div class="small muted">' + d.tos.o[0] + ' full · ' + d.tos.o[1] + ' 30s</div></div><span class="sw" style="background:' + col('o') + '"></span>' +
+      '<span class="sep"></span><div style="line-height:1.2"><div class="num" style="font-size:20px">' + (d.final ? 'Final' : (d.half === 1 ? '1st' : '2nd') + ' half') + '</div><div class="small muted">last time ' + E.fmtClock(d.lastClock) + '</div></div>' +
+      '<span class="sep"></span><div style="font-size:12px;line-height:1.5">Team fouls ' + esc(g.ours.short) + ' ' + tf.w + ' · ' + esc(g.opp.short) + ' ' + tf.o + '<br><span style="color:var(--amber);font-weight:700">' + esc(bonusText) + '</span></div>' +
+      '<span class="row" style="margin-left:auto;gap:6px;flex-wrap:nowrap">' +
+      '<button class="btn sm" style="border:none;background:' + col(d.poss) + ';color:#0E141B;font-weight:900" ' + A(() => confirmBox('Change possession to ' + tn(E.other(d.poss)) + '?', () => add({ k: 'flip' }))) + '>' + esc(tn(d.poss)) + ' BALL ⇄</button>' +
+      '<button class="btn sm" style="border:2px solid ' + (d.arrow ? col(d.arrow) : 'var(--amber)') + '" ' + A(() => { if (!d.arrow) go('tip'); else add({ k: 'held' }); }) + '>' + (d.arrow ? 'Arrow → ' + esc(tn(d.arrow)) + ' · held ball' : 'Opening tip') + '</button>' +
+      '<button class="btn sm" ' + A(() => { S.overlay = 'box'; render(); }) + '>Box</button><button class="btn sm" ' + A(() => { S.overlay = 'glance'; render(); }) + '>Glance</button><button class="btn sm" ' + A(() => { S.overlay = 'menu'; render(); }) + '>Menu</button></span></header>';
+    const ctx = '<div class="panel bar ctx"><span class="lbl">Our D</span><span class="row" style="gap:4px">' + E.OUR_D.map(v => '<button class="chipd" style="' + (d.ourD === v ? 'border:2px solid ' + col('w') + ';background:#3D2226;font-weight:800' : '') + '" ' + A(() => { if (d.ourD !== v) add({ k: 'ourD', v }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
+      '<span class="lbl" style="margin-left:10px">Their D</span><span class="row" style="gap:4px">' + E.THEIR_D.map(v => '<button class="chipd" style="' + (d.theirD === v ? 'border:2px solid ' + col('o') + ';background:#1D3350;font-weight:800' : '') + '" ' + A(() => { if (d.theirD !== v) add({ k: 'theirD', v }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
+      '<span class="small muted" style="margin-left:auto">Tap a ' + esc(g.ours.short) + ' player for defense</span></div>';
+    const court = '<section class="court"><div class="courtbox"><svg viewBox="-25.5 -0.5 51 48" aria-hidden="true"><rect x="-25" y="0" width="50" height="47" fill="#18222C"/><rect x="-6" y="0" width="12" height="19" fill="#1E2B38"/><g fill="none" stroke="#46566A" stroke-width=".18"><rect x="-25" y="0" width="50" height="47"/><rect x="-6" y="0" width="12" height="19"/><path d="M-6 19A6 6 0 0 0 6 19"/><path d="M-19.75 0V5.25A19.75 19.75 0 0 0 19.75 5.25V0"/><path d="M-6 47A6 6 0 0 1 6 47"/><line x1="-3" y1="4" x2="3" y2="4" stroke-width=".35"/><circle cx="0" cy="5.25" r=".75"/></g></svg>' +
+      '<button class="courtbtn" id="courtbtn" aria-label="Court: tap where the shot was taken"></button>' + marks + pop + '</div>' +
+      '<span class="small muted" style="position:absolute;left:12px;top:10px">' + esc(tn(showT)) + ' shots · ' + (d.half === 1 ? '1st' : '2nd') + ' half · ● make ✕ miss · R offensive rebound</span>' + defMenu + banner + (m === 'idle' && !banner ? '<span class="hint">Tap the spot to log a shot</span>' : '') + '</section>';
+    const nav = '<nav class="nav">' + [['Quick 2 / 3', () => go('quick')], ['Turnover', () => go('toWho')], ['Foul', () => go('foulWho')], ['Sub', () => { S.overlay = 'sub'; S.pend = { subTeam: 'w', out: [], in: [] }; S.mode = 'idle'; render(); }], ['Timeout', () => go('timeout')], ['↶ Undo', undo]].map(([l, f]) => '<button ' + A(f) + (l === '↶ Undo' ? ' style="background:var(--s0);border-color:var(--ink3)"' : '') + '>' + l + '</button>').join('') + '</nav>';
+    return '<div class="wrapo">' + hdr + ctx + '<main class="main"><section class="col" aria-label="Our players on court">' + chips('w') + '</section>' + court + '<section class="col" aria-label="Opponent players on court">' + chips('o') + '</section></main>' + nav + '<footer class="strip">' + strip + '</footer>' + vOverlay() + '</div>';
+  }
+
+  /* ---------- overlays: box, glance, sub, menu, plays ---------- */
+  function closeBtn() { return '<button class="btn pri" style="margin-left:auto" ' + A(() => { S.overlay = null; S.mode = 'idle'; S.pend = {}; render(); }) + '>Back to live</button>'; }
+  function vOverlay() {
+    const d = S.d, g = S.game, o = S.overlay; if (!o) return '';
+    if (o === 'box') {
+      const team = t => {
+        const ps = (t === 'w' ? g.ours : g.opp).roster.map(r => P(r.id)).filter(Boolean);
+        const row = (p, bold) => '<tr style="' + (bold ? 'font-weight:800' : '') + '"><td>' + esc(p.num) + '</td><td>' + esc(p.name || '') + (p.id && d.on[t].includes(p.id) ? ' •' : '') + '</td><td>' + (p.secs != null ? Math.round(((p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0)) / 60) : '') + '</td><td>' + p.pts + '</td><td>' + p.fgm + '-' + p.fga + '</td><td>' + p.tpm + '-' + p.tpa + '</td><td>' + p.ftm + '-' + p.fta + '</td><td>' + p.reb + '</td><td>' + p.oreb + '</td><td>' + p.ast + '</td><td>' + (t === 'w' ? p.ftast : '—') + '</td><td>' + p.stl + '</td><td>' + p.blk + '</td><td>' + p.to + '</td><td>' + p.pf + '</td></tr>';
+        const tot = E.teamTotals(d, t); tot.num = ''; tot.name = 'Team'; tot.secs = null;
+        return '<table class="box" style="color:' + col(t) + '"><thead><tr><th>#</th><th>' + esc(t === 'w' ? g.ours.name : g.opp.name) + '</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>OR</th><th>AST</th><th>FT AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th></tr></thead><tbody style="color:var(--ink)">' + ps.map(p => row(p)).join('') + row(tot, true) + '</tbody></table>';
+      };
+      return '<div class="overlay"><div class="row"><h1>Box score</h1><span class="muted small">MIN uses the times entered at subs</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:16px">' + team('w') + team('o') + '</div></div>';
+    }
+    if (o === 'glance') {
+      const pl = d.possList.filter(x => !(x.how === 'end' && x.pts === 0));
+      const ppp = l => (l.length ? (l.reduce((a, x) => a + x.pts, 0) / l.length).toFixed(2) : '—');
+      const card = (title, rows, note) => '<div class="card"><h2>' + esc(title) + '</h2>' + (rows.length ? rows.map(([a, b, c]) => '<div class="kv"><span>' + esc(a) + '</span><b style="color:' + (c || 'var(--ink)') + '">' + esc(b) + '</b></div>').join('') : '<span class="muted">Nothing logged yet</span>') + (note ? '<span class="small muted" style="margin-top:auto">' + esc(note) + '</span>' : '') + '</div>';
+      const tw = E.teamTotals(d, 'w'), to = E.teamTotals(d, 'o');
+      const wp = Object.values(d.players).filter(p => p.t === 'w');
+      const evalRows = k => wp.filter(p => p[k].n).sort((a, b) => b[k].n - a[k].n).slice(0, 5).map(p => { const x = p[k]; const beats = [x.bl ? x.bl + 'L' : '', x.br ? x.br + 'R' : '', k === 'ob' && x.sl ? x.sl + ' straight' : '', k === 'co' && x.open ? x.open + ' open' : ''].filter(Boolean).join(' '); return [tag(p), x.good + '/' + x.n + (beats ? ' · ' + beats : ''), x.good / x.n >= 0.6 ? col('w') : 'var(--amber)']; });
+      const teamEval = k => { const n = wp.reduce((a, p) => a + p[k].n, 0), gd = wp.reduce((a, p) => a + p[k].good, 0); return n ? 'Team: ' + gd + ' good of ' + n : ''; };
+      const sh = d.shots.filter(x => x.t === 'w' && x.x != null);
+      const looks = []; [['Open', true], ['Open', false], ['Contested', true], ['Contested', false]].forEach(([c, th]) => { const a = sh.filter(x => x.contest === c && x.three === th); if (a.length) looks.push([c + (th ? ' 3s' : ' 2s'), a.filter(x => x.made).length + '/' + a.length, c === 'Open' ? col('w') : 'var(--amber)']); });
+      const cards = [
+        card('Our defense · pts allowed / poss', E.OUR_D.map(v => { const l = pl.filter(x => x.team === 'o' && x.ourD === v); return [v, l.length ? ppp(l) + ' · ' + l.length + ' poss' : '—']; }), 'Their points off our turnovers: ' + to.ptsOffTO),
+        card('Our offense vs their defense', E.THEIR_D.map(v => { const l = pl.filter(x => x.team === 'w' && x.theirD === v); return ['vs ' + v, l.length ? ppp(l) + ' · ' + l.length + ' poss' : '—']; }), 'Our points off their turnovers: ' + tw.ptsOffTO),
+        card('On-ball (' + g.ours.short + ')', evalRows('ob'), teamEval('ob') || 'Tap a player to log · L/R = the way the driver went'),
+        card('Closeouts (' + g.ours.short + ')', evalRows('co'), teamEval('co')),
+        card('Deflections · steals · charges', wp.filter(p => p.defl + p.stl + p.chg + p.blk).sort((a, b) => (b.defl + b.stl) - (a.defl + a.stl)).slice(0, 5).map(p => [tag(p), (p.defl + p.stl) + ' defl' + (p.stl ? ' (' + p.stl + ' stl)' : '') + (p.chg ? ' · ' + p.chg + ' chg' : '') + (p.blk ? ' · ' + p.blk + ' blk' : ''), col('w')]), wp.some(p => p.boxmiss) ? 'Missed box-outs: ' + wp.filter(p => p.boxmiss).map(p => '#' + p.num + ' ' + p.boxmiss).join(', ') : 'Steals count as deflections'),
+        card('Fouls', Object.values(d.players).filter(p => p.pf >= 2).sort((a, b) => b.pf - a.pf).slice(0, 6).map(p => [tn(p.t) + ' ' + tag(p), p.pf + ' PF', p.pf >= d.rules.trouble ? 'var(--amber)' : null]), 'Team fouls ' + g.ours.short + ' ' + d.tf.w + ' · ' + g.opp.short + ' ' + d.tf.o + (d.benchT.w + d.benchT.o ? ' · bench T ' + d.benchT.w + '/' + d.benchT.o : '')),
+        card('Their threats', Object.values(d.players).filter(p => p.t === 'o').sort((a, b) => b.pts - a.pts).slice(0, 4).map(p => [tag(p), p.pts + ' pts · ' + p.fgm + '/' + p.fga, col('o')]), ''),
+        card(g.ours.short + ' looks · open vs contested', looks, 'Made / attempted')
+      ];
+      return '<div class="overlay"><div class="row"><h1>Coach glance · ' + esc(g.ours.short) + ' ' + d.score.w + ' – ' + d.score.o + ' ' + esc(g.opp.short) + '</h1>' + closeBtn() + '</div><div style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:1fr;gap:12px">' + cards.join('') + '</div></div>';
+    }
+    if (o === 'sub') {
+      const st = S.pend.subTeam || 'w', outs = S.pend.out || [], ins = S.pend.in || [];
+      const roster = (st === 'w' ? g.ours : g.opp).roster;
+      const tog = (k, id) => () => { const a = S.pend[k]; const i = a.indexOf(id); if (i >= 0) a.splice(i, 1); else a.push(id); render(); };
+      const btn = (id, isOn) => { const p = P(id), sel = (isOn ? outs : ins).includes(id); return '<button class="btn" style="height:58px;justify-content:flex-start;text-align:left;font-size:16px;font-weight:700;' + (sel ? 'border:3px solid ' + (isOn ? 'var(--amber)' : col(st)) : '') + '" ' + A(tog(isOn ? 'out' : 'in', id)) + '>#' + esc(p.num) + ' ' + esc(p.name) + (sel ? (isOn ? ' · OUT' : ' · IN') : '') + ' <span class="muted small">' + p.pf + ' PF' + (p.pf >= d.rules.foulOut ? ' · fouled out' : '') + '</span></button>'; };
+      const ok = outs.length > 0 && outs.length === ins.length;
+      return '<div class="overlay"><div class="row"><h1>Substitution</h1>' + ['w', 'o'].map(t => '<button class="btn" style="' + (st === t ? 'border:2px solid ' + col(t) : '') + '" ' + A(() => { S.pend = { subTeam: t, out: [], in: [], gt: S.pend.gt }; render(); }) + '>' + esc(tn(t)) + '</button>').join('') + '<span style="margin-left:16px">' + timeField('gt') + '</span><button class="btn ghost" style="margin-left:auto" ' + A(() => { S.overlay = null; S.pend = {}; render(); }) + '>Cancel</button></div>' +
+        '<div class="grid2 scroll" style="flex:1"><div style="display:flex;flex-direction:column;gap:8px"><h2>On the floor · tap who comes out</h2>' + d.on[st].map(id => btn(id, true)).join('') + '</div><div style="display:flex;flex-direction:column;gap:8px"><h2>Bench · tap who goes in</h2>' + roster.map(r => r.id).filter(id => !d.on[st].includes(id)).map(id => btn(id, false)).join('') +
+        '<div class="row"><input type="text" inputmode="numeric" id="addNum" placeholder="New #" style="width:110px"><button class="btn sm" ' + A(addPlayer) + '>+ Add player</button></div></div></div>' +
+        '<div class="row"><span>' + (ok ? 'Out ' + outs.map(id => '#' + P(id).num).join(', ') + ' → In ' + ins.map(id => '#' + P(id).num).join(', ') : 'Pick the same number going out and coming in') + '</span><button class="btn pri" style="margin-left:auto;height:56px;font-size:17px" ' + (ok ? '' : 'disabled ') + A(() => { if (!ok) return; const gt = gtOf('gt'); S.overlay = null; add({ k: 'sub', team: st, outs: outs.slice(), ins: ins.slice(), gt }); }) + '>Confirm ' + (ok ? outs.length + ' change' + (outs.length > 1 ? 's' : '') : '') + '</button></div></div>';
+    }
+    if (o === 'menu') {
+      return '<div class="overlay"><div class="row"><h1>Game menu</h1>' + closeBtn() + '</div><div class="grid2" style="flex:1;align-content:start">' +
+        '<div class="card"><h2>Game</h2>' + (!d.final && d.half === 1 ? '<button class="btn" ' + A(() => confirmBox('End the 1st half? Team fouls reset; the arrow team gets the ball.', () => { S.overlay = null; add({ k: 'half' }); })) + '>End 1st half</button>' : '') + (!d.final && d.half === 2 ? '<button class="btn" ' + A(() => confirmBox('End the game? You can still undo.', () => { S.overlay = null; add({ k: 'final' }); })) + '>End game (final)</button>' : '') +
+        '<button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +
+        '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
+    }
+    if (o === 'plays') {
+      const rows = d.log.slice().reverse().map(l => '<div class="listrow" style="padding:8px 12px"><span style="flex:1">' + esc(l.text) + '</span><button class="btn sm warn" ' + A(() => confirmBox('Remove this play and recalculate? "' + l.text + '"', () => deleteEvent(l.id))) + '>Remove</button></div>').join('');
+      return '<div class="overlay"><div class="row"><h1>All plays</h1><span class="small muted">Newest first · removing a play recalculates every stat</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:6px">' + (rows || '<p class="muted">No plays yet</p>') + '</div></div>';
+    }
+    return '';
+  }
+  async function addPlayer() {
+    const inp = $('#addNum'), num = (inp && inp.value || '').trim(); if (!/^\d{1,2}$/.test(num)) { toast('Enter a jersey number'); return; }
+    const st = S.pend.subTeam || 'w', team = st === 'w' ? S.game.ours : S.game.opp;
+    const id = team.id + '-' + num; if (team.roster.find(p => p.id === id)) { toast('#' + num + ' is already listed'); return; }
+    team.roster.push({ id, num, name: '' });
+    await DB.put('games', S.game);
+    S.d = E.replay(S.game, S.events); render(); toast('#' + num + ' added');
+  }
+
+  /* ---------------- start ---------------- */
+  async function boot() {
+    try { await DB.open(); } catch (e) { $('#app').innerHTML = '<p style="padding:20px">This browser is blocking local storage, so games can\'t be saved. Open Hoops Lab from the Home Screen icon in Safari.</p>'; return; }
+    S.persist = await DB.persist();
+    await loadAll();
+    const last = await DB.get('meta', 'lastGame');
+    const lg = last && S.games.find(g => g.id === last.value && g.status !== 'final');
+    if (lg) { await openGame(lg.id); toast('Resumed your game in progress'); }
+    else render();
+  }
+  window.addEventListener('pagehide', () => {}); // every event is already saved when tapped
+  window.HLUI = { S, render };
+  boot();
+})();

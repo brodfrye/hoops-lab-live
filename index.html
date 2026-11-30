@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hoops Lab">
+<meta name="theme-color" content="#0E141B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Hoops Lab Live</title>
+<style>
+:root{--bg:#0E141B;--s1:#172029;--s2:#1F2A35;--s0:#131B23;--line:#2C3946;--line2:#46566A;--ink:#F3F6F9;--ink2:#A9B6C3;--ink3:#5D6B79;--amber:#FFC857;--ours:#FF8A8A;--theirs:#4C9AFF;--ourTint:#3D2226;--theirTint:#1D3350;
+  --num:"Avenir Next Condensed","Barlow Condensed","Roboto Condensed",system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+input,textarea,select{-webkit-user-select:text;user-select:text}
+#app{position:fixed;inset:0;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:10px}
+.panel{background:var(--s1);border:1px solid var(--line);border-radius:14px}
+.bar{display:flex;align-items:center;gap:12px;padding:0 14px}
+.btn{height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--s2);color:var(--ink);font-weight:600;white-space:nowrap}
+.btn.sm{height:38px;padding:0 10px;font-size:14px}
+.btn.pri{border:none;background:var(--ink);color:var(--bg);font-weight:800}
+.btn.ghost{background:transparent;border-color:var(--line2);color:var(--ink2)}
+.btn.warn{border-color:var(--amber);color:var(--amber);background:transparent}
+.btn:disabled{opacity:.4}
+.lbl{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink2);text-transform:uppercase}
+.num{font-family:var(--num);font-weight:700}
+.muted{color:var(--ink2)}.small{font-size:12px}
+h1,h2,h3{margin:0}
+h1{font-family:var(--num);font-size:30px;letter-spacing:.01em}
+h2{font-size:13px;letter-spacing:.06em;color:var(--ink2);text-transform:uppercase}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.scroll{overflow:auto;-webkit-overflow-scrolling:touch}
+input[type=text],input[type=date],select,textarea{height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);font-size:16px}
+textarea{height:auto;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:15px;line-height:1.5;resize:vertical}
+/* live screen */
+.hdr{height:62px;flex:none}
+.score{font-family:var(--num);font-size:42px;font-weight:700;min-width:46px;text-align:center}
+.sw{width:6px;height:36px;border-radius:3px}
+.sep{width:1px;height:34px;background:var(--line)}
+.ctx{height:50px;flex:none;background:var(--s0)}
+.chipd{height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);font-weight:600;font-size:13px}
+.main{flex:1;min-height:0;display:flex;gap:12px}
+.col{width:200px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0}
+.pchip{flex:1;min-height:0;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:14px;border:1px solid var(--line);background:var(--s1);text-align:left}
+.pchip .n{font-family:var(--num);font-size:32px;font-weight:700;width:40px}
+.pchip .nm{font-weight:700;font-size:15px}
+.pchip .ln{font-size:12px;color:var(--ink2)}
+.pchip .bd{font-size:11px;font-weight:800}
+.court{flex:1;min-width:0;position:relative;display:flex;align-items:center;justify-content:center;background:var(--s0);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.courtbox{position:relative;height:100%;aspect-ratio:51/48;max-width:100%}
+.courtbox svg{position:absolute;inset:0;width:100%;height:100%}
+.courtbtn{position:absolute;inset:0;border:none;background:transparent;padding:0;cursor:crosshair}
+.mk{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
+.pop{position:absolute;width:290px;padding:12px;border-radius:14px;background:var(--s2);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:8px;z-index:3}
+.bigb{height:54px;border-radius:12px;font-weight:800;font-size:16px;border:2px solid var(--ink3);background:var(--s1)}
+.banner{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;border-radius:999px;background:var(--ink);color:var(--bg);font-weight:800;font-size:14px;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.4);z-index:2}
+.banner button{height:36px;padding:0 12px;border-radius:999px;font-weight:800}
+.hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:6px 12px;border-radius:999px;background:var(--s2);border:1px solid var(--line);font-size:12px;color:var(--ink2);white-space:nowrap}
+.nav{height:72px;flex:none;display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.nav button{border-radius:14px;font-weight:800;font-size:18px;border:1px solid var(--line);background:var(--s2)}
+.strip{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink2);overflow-x:auto;white-space:nowrap}
+.strip .ev{padding:6px 10px;border-radius:8px;background:var(--s2);color:var(--ink)}
+.sbtn{height:44px;padding:0 12px;border-radius:10px;font-weight:800;font-size:13px;border:2px solid var(--line2);background:var(--s2);flex:none}
+.defmenu{position:absolute;left:12px;top:34px;width:360px;padding:14px;border-radius:14px;background:var(--s2);box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:10px;z-index:3}
+.mbtn{height:46px;border-radius:10px;font-weight:800;font-size:14px;background:var(--s1)}
+.overlay{position:absolute;inset:0;padding:18px;border-radius:16px;background:var(--s0);border:1px solid var(--line2);display:flex;flex-direction:column;gap:12px;z-index:10}
+.wrapo{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+table.box{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+table.box th{font-size:11px;letter-spacing:.04em;text-align:right;padding:6px;border-bottom:2px solid currentColor}
+table.box td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--line)}
+table.box th:nth-child(-n+2),table.box td:nth-child(-n+2){text-align:left}
+.card{padding:14px 16px;border-radius:14px;background:var(--s1);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;min-height:0}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:700;z-index:100;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+.listrow{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--s1);border:1px solid var(--line)}
+.swatch{width:44px;height:44px;border-radius:10px;border:1px solid var(--line)}
+.swatch.on{border:3px solid var(--ink)}
+.tog{min-width:56px;height:52px;border-radius:12px;border:1px solid var(--line);background:var(--s2);font-family:var(--num);font-size:22px;font-weight:700}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast"></div>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/db.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/ui.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
+  navigator.serviceWorker && navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

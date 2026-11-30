@@ -1,0 +1,32 @@
+HOOPS LAB LIVE — offline game tracker for iPad
+
+PUT IT ON THE iPAD (one time)
+1. The app needs a web address once, so Safari can install it. Easiest: on a computer,
+   go to app.netlify.com/drop and drag this whole folder onto the page. You get a link
+   like https://something.netlify.app (GitHub Pages works too).
+2. On the iPad, open that link in Safari.
+3. Tap Share > Add to Home Screen. Open Hoops Lab from the new icon.
+4. From then on it runs with no internet: put the iPad in Airplane Mode once and open
+   the app to check.
+
+Always open it from the Home Screen icon. Games saved there are protected from Safari's
+automatic clean-up; games saved in a normal Safari tab are not.
+
+DURING A GAME
+- Every tap is saved on the iPad the moment you make it. Closing the app, a dead battery
+  or a crash will not lose plays. Re-opening resumes the game.
+- Enter the game clock only at subs, fouls and timeouts. Type 840 or 8:40, or tap - / +.
+- Mistake? Undo removes the last play; Menu > All plays removes any play and recalculates.
+
+REPORTS
+- Menu > Halftime report (1 page) or Game report. The share sheet saves them to Files,
+  prints, or AirDrops them. Nothing else ever leaves the iPad.
+
+BACKUPS
+- Home > Backup & restore > Save backup file after each game. Keep it in Files
+  (On My iPad) or on a USB-C drive. Restore puts games back on this or a new iPad.
+- The app also keeps its own copy at every halftime and final.
+
+UPDATING THE APP
+- Re-upload the new folder to the same address. The iPad picks it up the next time the
+  app opens with internet. Games and rosters are not affected.
