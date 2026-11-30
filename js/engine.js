@@ -68,7 +68,7 @@
   const tname = (d, t, game) => (t === 'w' ? (game ? game.ours.short : 'WHS') : (game ? game.opp.short : 'OPP'));
 
   function endPoss(d, how) {
-    d.possList.push(possRec(d, how || 'other'));
+    if (how !== 'gap' || d.curPts) d.possList.push(possRec(d, how || 'other'));
     d.poss = other(d.poss); d.curPts = 0; d.cur = blankPoss(); d.lastShot = null;
     if (d.atoPending === d.poss) { d.cur.ato = d.poss; d.atoPending = null; }
   }
@@ -88,6 +88,7 @@
       case 'tip': d.poss = ev.team; d.arrow = other(ev.team); d.tipped = true; say('Opening tip · ' + T(ev.team) + ' · arrow to ' + T(other(ev.team))); break;
       case 'shot': {
         const q = P(ev.pid); if (!q) break;
+        if (q.t !== d.poss) endPoss(d, 'gap'); // a play added later can leave the ball with the wrong team; the shooter's team must have it
         q.fga++; if (ev.three) q.tpa++; q.recent.push(ev.made ? 1 : 0);
         d.shots.push({ id: ev.id, t: q.t, x: ev.x, y: ev.y, made: !!ev.made, pid: ev.pid, half: d.half, contest: ev.contest || null, blocked: !!ev.blocked, three: !!ev.three, ourD: d.ourD, theirD: d.theirD, play: ev.play || null, second: d.cur.oreb > 0 && q.t === d.poss });
         if (ev.play && q.t === d.poss && !d.cur.play) d.cur.play = ev.play;
@@ -110,7 +111,7 @@
       }
       case 'boxout': { const q = P(ev.pid); if (q) { q.boxmiss++; say(tag(q) + ' · missed box-out'); } break; }
       case 'to': {
-        const q = P(ev.pid); if (!q) break; q.to++;
+        const q = P(ev.pid); if (!q) break; if (q.t !== d.poss) endPoss(d, 'gap'); q.to++;
         let txt = tag(q) + ' · TO (' + ev.ty.toLowerCase() + ')';
         if (ev.stealer && ev.stealer !== 'team') { const s = P(ev.stealer); if (s) { s.stl++; txt += ' · steal ' + tag(s); } }
         say(txt); endPoss(d, 'TO');
