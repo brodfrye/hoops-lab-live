@@ -56,7 +56,7 @@
     // box scores
     const box = t => {
       const team = t === 'w' ? game.ours : game.opp;
-      const ps = team.roster.map(r => d.players[r.id]).filter(p => p && (p.secs || p.fga || p.fta || p.reb || p.pf || p.to || p.ast || d.on[t].includes(p.id) || p.since != null));
+      const ps = team.roster.map(r => d.players[r.id]).filter(p => p && (p.secs || p.fga || p.fta || p.reb || p.pf || p.to || p.ast || d.on[t].includes(p.id) || p.since != null)).sort(E.byNum);
       const tot = E.teamTotals(d, t);
       const strip = r => (t === 'w' ? r : r.filter((v, i) => i !== 10));
       const row = p => strip([p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : '', p.stl, p.blk, p.to, p.pf]);
@@ -89,17 +89,35 @@
       body: E.THEIR_D.map(v => { const l = pl.filter(x => x.team === 'w' && x.theirD === v); return [v, l.length, l.reduce((a, x) => a + x.pts, 0), ppp(l)]; }) });
     y = Math.max(yA, doc.lastAutoTable.finalY) + 8;
 
+    // offensive execution: paint touches, reversals, how points are scored
+    const thirdW = (W - 2 * M - 24) / 3;
+    ensure(120);
+    const y1 = y;
+    const mini = (x, title, head, body, color) => {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(title, x, y1 + 8);
+      doc.autoTable({ startY: y1 + 13, margin: { left: x, right: W - x - thirdW }, theme: 'grid', styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: color, textColor: INK }, head: [head], body });
+      return doc.lastAutoTable.finalY;
+    };
+    const split = l => l.map(x => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—']);
+    const ya = mini(M, game.ours.short + ' paint touches', ['Touches', 'Poss', 'PPP'], split(E.touchSplits(d, 'pt')), cw);
+    const yb = mini(M + thirdW + 12, 'Ball reversals vs zone', ['Reversals', 'Poss', 'PPP'], split(E.touchSplits(d, 'rev', x => x.theirD === 'Zone')), cw);
+    const yc = mini(M + 2 * (thirdW + 12), 'How points are scored', ['', game.ours.short, game.opp.short],
+      [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
+        .concat(E.PLAY_TYPES.map(pt => [pt + ' pts (FG)', tw.playPts[pt] + ' (' + tw.playAtt[pt].join('/') + ')', to.playPts[pt] + ' (' + to.playAtt[pt].join('/') + ')']))
+        .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss]]), [236, 239, 243]);
+    y = Math.max(ya, yb, yc) + 8;
+
     // defensive evaluations (WHS only)
     const wp = Object.values(d.players).filter(p => p.t === 'w');
-    const evalRows = wp.filter(p => p.ob.n || p.co.n || p.defl || p.stl || p.chg || p.blk || p.boxmiss).map(p => [
+    const evalRows = wp.filter(p => p.ob.n || p.co.n || p.defl || p.stl || p.chg || p.blk || p.boxmiss || p.lb).sort(E.byNum).map(p => [
       tagP(p),
-      p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '',
+      p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.fpu || '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '',
       p.co.n ? p.co.good + '/' + p.co.n : '', p.co.bl || '', p.co.br || '', p.co.open || '',
-      p.defl + p.stl, p.stl, p.chg, p.blk, p.boxmiss
+      p.defl + p.stl, p.stl, p.lb, p.chg, p.blk, p.boxmiss
     ]);
     h2(game.ours.short + ' defensive evaluations');
     if (evalRows.length) table({
-      head: [['Player', 'On-ball good', 'Beat L', 'Beat R', 'Straight', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Defl', 'Stl', 'Chg', 'Blk', 'Missed box-out']],
+      head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Defl', 'Stl', 'Loose ball', 'Chg', 'Blk', 'Missed box-out']],
       body: evalRows, headStyles: { fillColor: cw, textColor: INK, fontStyle: 'bold' }
     });
     else { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('No defensive evaluations logged.', M, y + 6); y += 14; }
@@ -111,12 +129,18 @@
     const bonus = t => (d.tf[t] >= d.rules.bonus2 ? 'double bonus' : d.tf[t] >= d.rules.bonus1 ? '1-and-1' : (d.rules.bonus1 - d.tf[t]) + ' fouls to bonus');
     watch.push(['Team fouls', game.ours.short + ' ' + d.tf.w + ' (opp ' + bonus('w') + ') · ' + game.opp.short + ' ' + d.tf.o + ' (we ' + bonus('o') + ')']);
     watch.push(['Timeouts left', game.ours.short + ' ' + d.tos.w[0] + ' full + ' + d.tos.w[1] + ' 30s · ' + game.opp.short + ' ' + d.tos.o[0] + ' full + ' + d.tos.o[1] + ' 30s']);
-    h2('Watch list');
-    table({ body: watch, styles: { fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 150 } } });
-
     // shot looks (ours)
     const sh = d.shots.filter(x => x.t === 'w');
     const looks = [['Open', true], ['Contested', true], ['Open', false], ['Contested', false]].map(([c, th]) => { const a = sh.filter(x => x.contest === c && x.three === th); return [c + (th ? ' 3s' : ' 2s'), a.length ? a.filter(x => x.made).length + '/' + a.length : '—', a.length ? pct(a.filter(x => x.made).length / a.length) : '—']; });
+
+    // watch list (left, wide) + shot looks (right)
+    ensure(90);
+    const yw = y, wl = (W - 2 * M - 12) * 0.64, wr = W - 2 * M - 12 - wl;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text('Watch list', M, yw + 8); doc.text(game.ours.short + ' looks · open vs contested', M + wl + 12, yw + 8);
+    doc.autoTable({ startY: yw + 13, margin: { left: M, right: W - M - wl }, theme: 'grid', body: watch, styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 110 } } });
+    const ywa = doc.lastAutoTable.finalY;
+    doc.autoTable({ startY: yw + 13, margin: { left: M + wl + 12, right: M }, theme: 'grid', head: [['Look', 'Made/Att', 'FG%']], body: looks, styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: [236, 239, 243], textColor: INK } });
+    y = Math.max(ywa, doc.lastAutoTable.finalY) + 8;
 
     if (kind === 'final') {
       doc.addPage(); y = M;
@@ -129,13 +153,8 @@
       const zones = {};
       d.shots.filter(s => s.x != null).forEach(s => { const z = E.zoneName(s.x, s.y); zones[z] = zones[z] || { w: [0, 0], o: [0, 0] }; zones[z][s.t][1]++; if (s.made) zones[z][s.t][0]++; });
       table({ head: [['Zone', game.ours.short, game.opp.short]], body: Object.keys(zones).map(z => [z, zones[z].w[1] ? zones[z].w.join('/') + ' (' + pct(zones[z].w[0] / zones[z].w[1]) + ')' : '—', zones[z].o[1] ? zones[z].o.join('/') + ' (' + pct(zones[z].o[0] / zones[z].o[1]) + ')' : '—']) });
-      h2(game.ours.short + ' looks · open vs contested');
-      table({ head: [['Look', 'Made/Att', 'FG%']], body: looks });
       h2('Possessions by half');
       table({ head: [['Half', game.ours.short + ' poss', game.ours.short + ' PPP', game.opp.short + ' poss', game.opp.short + ' PPP']], body: [1, 2].map(h => { const a = pl.filter(x => x.half === h && x.team === 'w'), b = pl.filter(x => x.half === h && x.team === 'o'); return [h === 1 ? '1st' : '2nd', a.length, ppp(a), b.length, ppp(b)]; }) });
-    } else {
-      h2(game.ours.short + ' looks · open vs contested');
-      table({ head: [['Look', 'Made/Att', 'FG%']], body: looks });
     }
 
     // footer
