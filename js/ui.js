@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -535,7 +535,7 @@
         '<button class="btn" ' + A(() => { S.overlay = 'tosnap'; S.snapId = null; render(); }) + '>Snapshot since last timeout</button><button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +
         '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
     }
-    if (o === 'tosnap') return vSnap();
+    if (o === 'tosnap') return S.snapId ? vTimeout() : vSnap();
     if (o === 'plays') {
       const rows = d.log.slice().reverse().map(l => '<div class="listrow" style="padding:8px 12px"><span style="flex:1">' + esc(l.text) + '</span><button class="btn sm warn" ' + A(() => confirmBox('Remove this play and recalculate? "' + l.text + '"', () => deleteEvent(l.id))) + '>Remove</button></div>').join('');
       return '<div class="overlay"><div class="row"><h1>All plays</h1><span class="small muted">Newest first · removing a play recalculates every stat</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:6px">' + (rows || '<p class="muted">No plays yet</p>') + '</div></div>';
@@ -563,6 +563,19 @@
     return { left, len, txt: left > 0 ? E.fmtClock(Math.ceil(left)) : '+' + E.fmtClock(Math.floor(-left)) };
   }
   setInterval(() => { const el = document.getElementById('totimer'); if (!el) return; const t = timerText(); if (!t) return; el.textContent = t.txt; el.style.color = t.left <= 0 ? '#FF5A5A' : t.left <= 15 ? 'var(--amber)' : 'var(--ink)'; const n = document.getElementById('tonote'); if (n) n.textContent = t.left <= 0 ? 'Time — teams should be back on the floor' : t.left <= 15 ? 'Warning horn — 15 seconds' : 'Warning horn at 0:15'; }, 250);
+  /* timeout screen: only the countdown, the score and the game time, big enough to read from the huddle */
+  function vTimeout() {
+    const d = S.d, g = S.game, ev = S.events.find(e => e.id === S.snapId), tm = timerText();
+    if (!ev || !tm) { S.snapId = null; return vSnap(); }
+    const canUndo = S.events[S.events.length - 1].id === ev.id;
+    return '<div class="overlay" style="gap:16px">' +
+      '<div class="row" style="flex-wrap:nowrap"><span class="lbl" style="font-size:18px;color:' + col(ev.team) + '">' + esc(tn(ev.team)) + ' · ' + (ev.kind === 0 ? 'full' : '30-second') + ' timeout</span><span style="margin-left:auto" class="row">' + (canUndo ? '<button class="btn ghost" ' + A(() => { S.overlay = null; S.snapId = null; undo(); }) + '>↶ Undo timeout</button>' : '') + closeBtn() + '</span></div>' +
+      '<div class="tobig">' +
+      '<div id="totimer" class="totimer">' + esc(tm.txt) + '</div><div id="tonote" class="small muted" style="font-size:16px">Warning horn at 0:15</div>' +
+      '<div class="row" style="flex-wrap:nowrap;justify-content:center;gap:28px;align-items:center;margin-top:18px"><span class="snteam" style="font-size:40px;color:' + col('w') + '">' + esc(g.ours.short) + '</span><span class="snscore" style="font-size:120px">' + d.score.w + '</span><span class="muted" style="font-size:56px">–</span><span class="snscore" style="font-size:120px">' + d.score.o + '</span><span class="snteam" style="font-size:40px;color:' + col('o') + '">' + esc(g.opp.short) + '</span></div>' +
+      '<div style="font-size:34px;font-weight:800;color:var(--ink2)">' + (d.half === 1 ? '1st half' : '2nd half') + ' · ' + E.fmtClock(d.lastClock) + '</div>' +
+      '</div></div>';
+  }
   function vSnap() {
     const d = S.d, g = S.game;
     const ev = S.snapId && S.events.find(e => e.id === S.snapId);
