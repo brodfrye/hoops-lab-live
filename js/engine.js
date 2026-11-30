@@ -61,15 +61,16 @@
     ['w', 'o'].forEach(t => { sortOn(d, t); d.on[t].forEach(id => { if (players[id]) players[id].since = R.periodSec; }); });
     return d;
   }
-  function blankPoss() { return { pt: 0, rev: 0, play: null, oreb: 0, scPts: 0 }; }
+  function blankPoss() { return { pt: 0, rev: 0, play: null, oreb: 0, scPts: 0, ato: null }; }
   /* on-court list is always kept in jersey order, whatever order players came in */
   function sortOn(d, t) { d.on[t] = d.on[t].filter(id => d.players[id]).sort((a, b) => byNum(d.players[a], d.players[b])); }
-  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.ourD, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts }; }
+  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.ourD, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts, ato: c.ato }; }
   const tname = (d, t, game) => (t === 'w' ? (game ? game.ours.short : 'WHS') : (game ? game.opp.short : 'OPP'));
 
   function endPoss(d, how) {
     d.possList.push(possRec(d, how || 'other'));
     d.poss = other(d.poss); d.curPts = 0; d.cur = blankPoss(); d.lastShot = null;
+    if (d.atoPending === d.poss) { d.cur.ato = d.poss; d.atoPending = null; }
   }
   function addPts(d, team, n) { d.score[team] += n; if (team === d.poss) { d.curPts += n; if (d.cur.oreb) d.cur.scPts += n; } }
   function tag(p) { return '#' + p.num + ' ' + p.name; }
@@ -136,7 +137,7 @@
           q.fga--; if (s.three) q.tpa--; q.recent.pop(); if (i >= 0) d.shots.splice(i, 1);
           say('Fouled on the shot · miss removed from FGA');
         }
-        if (ev.andOne && d.poss !== q.t) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === q.t && lp.how === 'made') { d.possList.pop(); d.poss = q.t; d.curPts = lp.pts; d.cur = { pt: lp.pt, rev: lp.rev, play: lp.play, oreb: lp.oreb, scPts: lp.scPts }; } }
+        if (ev.andOne && d.poss !== q.t) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === q.t && lp.how === 'made') { d.possList.pop(); d.poss = q.t; d.curPts = lp.pts; d.cur = { pt: lp.pt, rev: lp.rev, play: lp.play, oreb: lp.oreb, scPts: lp.scPts, ato: lp.ato }; } }
         const made = ev.seq.reduce((a, b) => a + b, 0), lastMiss = ev.seq[ev.seq.length - 1] === 0;
         q.fta += ev.seq.length; q.ftm += made; q.pts += made; q.fd++; addPts(d, q.t, made);
         say(tag(q) + ' · FT ' + made + '/' + ev.seq.length + (ev.label ? ' (' + ev.label + ')' : ''));
@@ -167,7 +168,7 @@
         say(T(ev.team) + ' sub ' + fmtClock(at) + ' · in ' + ev.ins.map(id => '#' + P(id).num).join(' ') + ', out ' + ev.outs.map(id => '#' + P(id).num).join(' '));
         break;
       }
-      case 'timeout': { d.tos[ev.team][ev.kind]--; say(T(ev.team) + ' timeout · ' + (ev.kind === 0 ? 'full' : '30s') + (ev.gt ? ' · ' + ev.gt : '')); break; }
+      case 'timeout': { d.tos[ev.team][ev.kind]--; if (d.poss === ev.team) { d.cur.ato = ev.team; d.atoPending = null; } else d.atoPending = ev.team; say(T(ev.team) + ' timeout · ' + (ev.kind === 0 ? 'full' : '30s') + (ev.gt ? ' · ' + ev.gt : '')); break; }
       case 'pt': d.cur.pt++; say(T(d.poss) + ' paint touch (' + d.cur.pt + ' this poss)'); break;
       case 'rev': d.cur.rev++; say(T(d.poss) + ' ball reversal (' + d.cur.rev + ' this poss)'); break;
       case 'lb': { const q = P(ev.pid); if (q) { q.lb++; say(tag(q) + ' · loose ball recovered'); } break; }
@@ -179,7 +180,7 @@
         d.halfScore.push({ w: d.score.w, o: d.score.o });
         d.possList.push(possRec(d, 'end'));
         closeStints(d, 0);
-        d.half++; d.tf = { w: 0, o: 0 }; d.curPts = 0; d.cur = blankPoss(); d.lastShot = null; d.lastClock = d.rules.periodSec;
+        d.half++; d.tf = { w: 0, o: 0 }; d.curPts = 0; d.cur = blankPoss(); d.atoPending = null; d.lastShot = null; d.lastClock = d.rules.periodSec;
         if (d.arrow) { d.poss = d.arrow; d.arrow = other(d.arrow); }
         ['w', 'o'].forEach(t => d.on[t].forEach(id => { P(id).since = d.rules.periodSec; }));
         say('Halftime · team fouls reset · ' + T(d.poss) + ' ball (arrow)');
@@ -229,6 +230,7 @@
     o.playPts = {}; PLAY_TYPES.forEach(pt => { o.playPts[pt] = madeShots.filter(s => s.play === pt).reduce((a, s) => a + val(s), 0); });
     o.playAtt = {}; PLAY_TYPES.forEach(pt => { const a = d.shots.filter(s => s.t === t && s.play === pt); o.playAtt[pt] = [a.filter(s => s.made).length, a.length]; });
     o.empty = poss.filter(x => x.pts === 0).length;
+    const atoL = poss.filter(x => x.ato === t); o.atoN = atoL.length; o.atoPts = atoL.reduce((a, x) => a + x.pts, 0); o.atoPPP = ppp(atoL);
     return o;
   }
   /* a team's possessions grouped by paint touches / reversals: [{label, n, ppp}] */

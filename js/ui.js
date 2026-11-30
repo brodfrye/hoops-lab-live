@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.1.1';
+  const APP_VERSION = '1.2.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -426,7 +426,7 @@
       cpanel = '<div class="cpanel" style="border-color:' + col(pend.team) + '"><div class="cph"><span style="font-size:24px;color:var(--ink)">' + (fp ? esc(tag(fp)) : esc(tn(pend.team)) + ' · player unknown') + '</span>' + (fp ? ' <span style="color:' + (fp.pf + 1 >= d.rules.trouble ? 'var(--amber)' : 'var(--ink2)') + '">→ ' + ord(fp.pf + 1) + ' foul</span>' : '') + '</div>' + timeField('gt') +
         '<div class="cpgrid">' + types.map(ty => bigb(ty, () => recordFoul(ty), col(pend.team))).join('') + '</div><div class="small muted">' + esc(note) + '</div>' + cancelB + '</div>';
     } else if (m === 'timeout') {
-      const tt = (t, i, label) => bigb(tn(t) + ' · ' + label, () => { if (d.tos[t][i] <= 0) { toast('No ' + label.toLowerCase() + ' timeouts left'); return; } const gt = gtOf('gt'); add({ k: 'timeout', team: t, kind: i, gt }, null, dd => ({ team: t, title: tn(t) + ' — ' + label + ' timeout', big: gt, sub: tn(t) + ' left: ' + dd.tos[t][0] + ' full · ' + dd.tos[t][1] + ' 30s', level: 'ok' })); }, col(t), d.tos[t][i] + ' left');
+      const tt = (t, i, label) => bigb(tn(t) + ' · ' + label, () => { if (d.tos[t][i] <= 0) { toast('No ' + label.toLowerCase() + ' timeouts left'); return; } const gt = gtOf('gt'); add({ k: 'timeout', team: t, kind: i, gt }).then(() => { const ev = S.events[S.events.length - 1]; if (ev && ev.k === 'timeout') { S.overlay = 'tosnap'; S.snapId = ev.id; render(); } }); }, col(t), d.tos[t][i] + ' left');
       cpanel = '<div class="cpanel"><div class="cph">Timeout · <span style="color:var(--ink)">who called it?</span></div>' + timeField('gt') + '<div class="cpgrid">' + tt('w', 0, 'Full') + tt('o', 0, 'Full') + tt('w', 1, '30-second') + tt('o', 1, '30-second') + '</div>' + cancelB + '</div>';
     }
     // result card (fouls, timeouts, subs)
@@ -532,14 +532,68 @@
     if (o === 'menu') {
       return '<div class="overlay"><div class="row"><h1>Game menu</h1>' + closeBtn() + '</div><div class="grid2" style="flex:1;align-content:start">' +
         '<div class="card"><h2>Game</h2>' + (!d.final && d.half === 1 ? '<button class="btn" ' + A(() => confirmBox('End the 1st half? Team fouls reset; the arrow team gets the ball.', () => { S.overlay = null; add({ k: 'half' }); })) + '>End 1st half</button>' : '') + (!d.final && d.half === 2 ? '<button class="btn" ' + A(() => confirmBox('End the game? You can still undo.', () => { S.overlay = null; add({ k: 'final' }); })) + '>End game (final)</button>' : '') +
-        '<button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +
+        '<button class="btn" ' + A(() => { S.overlay = 'tosnap'; S.snapId = null; render(); }) + '>Snapshot since last timeout</button><button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +
         '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
     }
+    if (o === 'tosnap') return vSnap();
     if (o === 'plays') {
       const rows = d.log.slice().reverse().map(l => '<div class="listrow" style="padding:8px 12px"><span style="flex:1">' + esc(l.text) + '</span><button class="btn sm warn" ' + A(() => confirmBox('Remove this play and recalculate? "' + l.text + '"', () => deleteEvent(l.id))) + '>Remove</button></div>').join('');
       return '<div class="overlay"><div class="row"><h1>All plays</h1><span class="small muted">Newest first · removing a play recalculates every stat</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:6px">' + (rows || '<p class="muted">No plays yet</p>') + '</div></div>';
     }
     return '';
+  }
+  /* ---------- timeout screen: countdown, score, and the stretch since the last stoppage ---------- */
+  function stretchStats(endIdx, inclusive) {
+    const evs = S.events, g = S.game;
+    let start = -1; for (let i = inclusive ? endIdx : endIdx - 1; i >= 0; i--) if (evs[i].k === 'timeout' || evs[i].k === 'half') { start = i; break; }
+    const A0 = E.replay(g, evs.slice(0, start + 1)), B = E.replay(g, evs.slice(0, endIdx + 1));
+    const pl = B.possList.slice(A0.possList.length).filter(x => !(x.how === 'end' && x.pts === 0));
+    const tt = t => {
+      const l = pl.filter(x => x.team === t), a = E.teamTotals(A0, t), b = E.teamTotals(B, t);
+      return { pts: B.score[t] - A0.score[t], n: l.length, ppp: l.length ? l.reduce((s, x) => s + x.pts, 0) / l.length : null, to: b.to - a.to, oreb: b.oreb - a.oreb, pf: b.pf - a.pf, pt: l.reduce((s, x) => s + (x.pt || 0), 0), empty: l.filter(x => x.pts === 0).length,
+        fgm: b.fgm - a.fgm, fga: b.fga - a.fga };
+    };
+    const startClock = start >= 0 && evs[start].k === 'half' ? B.rules.periodSec : A0.lastClock;
+    const from = start < 0 || evs[start].k === 'half' ? (B.half === 1 ? 'start of game' : 'start of 2nd half') : 'last timeout';
+    return { w: tt('w'), o: tt('o'), from, startClock: start < 0 ? B.rules.periodSec : startClock, endClock: B.lastClock, B };
+  }
+  function timerText() {
+    const ev = S.snapId && S.events.find(e => e.id === S.snapId); if (!ev) return null;
+    const len = ev.kind === 0 ? 60 : 30, left = len - (Date.now() - ev.at) / 1000;
+    return { left, len, txt: left > 0 ? E.fmtClock(Math.ceil(left)) : '+' + E.fmtClock(Math.floor(-left)) };
+  }
+  setInterval(() => { const el = document.getElementById('totimer'); if (!el) return; const t = timerText(); if (!t) return; el.textContent = t.txt; el.style.color = t.left <= 0 ? '#FF5A5A' : t.left <= 15 ? 'var(--amber)' : 'var(--ink)'; const n = document.getElementById('tonote'); if (n) n.textContent = t.left <= 0 ? 'Time — teams should be back on the floor' : t.left <= 15 ? 'Warning horn — 15 seconds' : 'Warning horn at 0:15'; }, 250);
+  function vSnap() {
+    const d = S.d, g = S.game;
+    const ev = S.snapId && S.events.find(e => e.id === S.snapId);
+    const idx = ev ? S.events.indexOf(ev) : S.events.length - 1;
+    const st = stretchStats(idx, !ev), tm = timerText();
+    const R = d.rules, bonus = t => { const f = d.tf[E.other(t)]; return tn(t) + (f >= R.bonus2 ? ' in double bonus' : f >= R.bonus1 ? ' in 1-and-1' : ' bonus in ' + (R.bonus1 - f) + ' foul' + (R.bonus1 - f === 1 ? '' : 's')); };
+    const tile = (label, wv, ov, note) => '<div class="sntile"><div class="lbl">' + esc(label) + '</div><div class="snv"><span style="color:' + col('w') + '">' + esc(wv) + '</span><span class="muted" style="font-size:18px">/</span><span style="color:' + col('o') + '">' + esc(ov) + '</span></div>' + (note ? '<div class="small muted">' + esc(note) + '</div>' : '') + '</div>';
+    const f2 = v => (v == null ? '—' : v.toFixed(2));
+    const trouble = Object.values(d.players).filter(p => d.on[p.t].includes(p.id) || p.t === 'w').filter(p => p.pf >= R.trouble || (d.half === 1 && p.pf >= R.troubleFirst)).sort((a, b) => b.pf - a.pf).map(p => tn(p.t) + ' #' + p.num + ' (' + p.pf + ')');
+    const tw = E.teamTotals(d, 'w'), to = E.teamTotals(d, 'o');
+    const W = st.w, O = st.o;
+    const caller = ev ? tn(ev.team) + ' · ' + (ev.kind === 0 ? 'full' : '30-second') + ' timeout' : 'Snapshot';
+    const canUndo = ev && S.events[S.events.length - 1].id === ev.id;
+    return '<div class="overlay" style="gap:14px">' +
+      '<div class="row" style="flex-wrap:nowrap;align-items:stretch;gap:14px">' +
+      (tm ? '<div class="snbox" style="flex:none;width:330px;border-color:' + col(ev.team) + '"><div class="lbl" style="color:' + col(ev.team) + '">' + esc(caller) + '</div><div id="totimer" class="sntimer">' + esc(tm.txt) + '</div><div id="tonote" class="small muted">Warning horn at 0:15</div></div>' : '') +
+      '<div class="snbox" style="flex:1"><div class="row" style="flex-wrap:nowrap;justify-content:center;gap:22px;align-items:center"><span class="snteam" style="color:' + col('w') + '">' + esc(g.ours.short) + '</span><span class="snscore">' + d.score.w + '</span><span class="muted" style="font-size:40px">–</span><span class="snscore">' + d.score.o + '</span><span class="snteam" style="color:' + col('o') + '">' + esc(g.opp.short) + '</span></div>' +
+      '<div style="text-align:center;font-size:24px;font-weight:800">' + (d.half === 1 ? '1st half' : '2nd half') + ' · ' + E.fmtClock(d.lastClock) + '</div>' +
+      '<div class="small" style="text-align:center;color:var(--ink2)">Team fouls ' + esc(g.ours.short) + ' ' + d.tf.w + ' · ' + esc(g.opp.short) + ' ' + d.tf.o + ' &nbsp;|&nbsp; ' + esc(bonus('w')) + ' · ' + esc(bonus('o')) + ' &nbsp;|&nbsp; Timeouts left ' + esc(g.ours.short) + ' ' + d.tos.w[0] + '+' + d.tos.w[1] + ' · ' + esc(g.opp.short) + ' ' + d.tos.o[0] + '+' + d.tos.o[1] + '</div></div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px;flex:none">' + closeBtn() + (canUndo ? '<button class="btn" ' + A(() => { S.overlay = null; undo(); }) + '>↶ Undo timeout</button>' : '') + '</div></div>' +
+      '<div class="row" style="flex-wrap:nowrap"><h2 style="margin:0">Since ' + esc(st.from) + ' <span class="muted" style="font-weight:600">(' + E.fmtClock(st.startClock) + ' → ' + E.fmtClock(st.endClock) + ')</span></h2><span class="small muted" style="margin-left:auto"><span style="color:' + col('w') + '">' + esc(g.ours.short) + '</span> / <span style="color:' + col('o') + '">' + esc(g.opp.short) + '</span></span></div>' +
+      '<div class="sngrid">' +
+      tile('Score in this stretch', W.pts, O.pts, (W.pts - O.pts > 0 ? '+' : '') + (W.pts - O.pts) + ' for ' + g.ours.short) +
+      tile('Points per possession', f2(W.ppp), f2(O.ppp), W.n + ' / ' + O.n + ' possessions') +
+      tile('Field goals', W.fgm + '-' + W.fga, O.fgm + '-' + O.fga, 'Empty poss ' + W.empty + ' / ' + O.empty) +
+      tile('Turnovers', W.to, O.to, '') +
+      tile('Offensive rebounds', W.oreb, O.oreb, O.oreb >= 2 ? 'They are crashing the glass' : '') +
+      tile('Paint touches', W.pt, O.pt, 'per poss ' + (W.n ? (W.pt / W.n).toFixed(1) : '—') + ' / ' + (O.n ? (O.pt / O.n).toFixed(1) : '—')) +
+      tile('Fouls', W.pf, O.pf, trouble.length ? 'Trouble: ' + trouble.join(', ') : '') +
+      tile('After timeouts (game)', tw.atoN ? f2(tw.atoPPP) : '—', to.atoN ? f2(to.atoPPP) : '—', 'PPP on the possession after own timeout · ' + tw.atoN + ' / ' + to.atoN) +
+      '</div></div>';
   }
   async function addPlayer() {
     const inp = $('#addNum'), num = (inp && inp.value || '').trim(); if (!/^\d{1,2}$/.test(num)) { toast('Enter a jersey number'); return; }
@@ -561,6 +615,10 @@
     else render();
   }
   window.addEventListener('pagehide', () => {}); // every event is already saved when tapped
+  /* keep the iPad screen awake while a game is open (Safari 16.4+); silently skipped if unsupported */
+  let wake = null;
+  async function keepAwake() { try { if (S.view === 'live' && navigator.wakeLock && document.visibilityState === 'visible' && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) { wake = null; } }
+  document.addEventListener('visibilitychange', keepAwake); document.addEventListener('click', keepAwake);
   window.HLUI = { S, render };
   boot();
 })();

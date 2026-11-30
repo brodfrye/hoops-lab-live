@@ -105,7 +105,7 @@
     const yc = mini(M + 2 * (thirdW + 12), 'How points are scored', ['', game.ours.short, game.opp.short],
       [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
         .concat(E.PLAY_TYPES.map(pt => [pt + ' pts (FG)', tw.playPts[pt] + ' (' + tw.playAtt[pt].join('/') + ')', to.playPts[pt] + ' (' + to.playAtt[pt].join('/') + ')']))
-        .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss]]), [236, 239, 243]);
+        .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss], ['After own timeout', tw.atoN ? tw.atoPts + ' pts / ' + tw.atoN + ' poss' : '—', to.atoN ? to.atoPts + ' pts / ' + to.atoN + ' poss' : '—']]), [236, 239, 243]);
     y = Math.max(ya, yb, yc) + 8;
 
     // defensive evaluations (WHS only)
