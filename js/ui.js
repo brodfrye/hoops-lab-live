@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.1.1';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -439,9 +439,10 @@
     }
     // WHS ball: one-tap paint touch / reversal counters for this possession
     let touch = '';
-    if (m === 'idle' && d.poss === 'w' && !d.final) {
-      touch = '<div class="touchbtns"><button class="tbtn" style="border-color:' + col('w') + '" ' + A(() => add({ k: 'pt' })) + '>Paint touch<b>' + d.cur.pt + '</b></button>' +
-        (d.theirD === 'Zone' ? '<button class="tbtn" style="border-color:' + col('w') + '" ' + A(() => add({ k: 'rev' })) + '>Reversal<b>' + d.cur.rev + '</b></button>' : '') + '<span class="small muted" style="text-align:center">this possession</span></div>';
+    if (m === 'idle' && !d.final) {
+      const pc = col(d.poss), bg = tint(d.poss);
+      touch = '<div class="touchbtns"><span class="small" style="text-align:center;font-weight:800;color:' + pc + '">' + esc(tn(d.poss)) + ' ball</span><button class="tbtn" style="border-color:' + pc + ';background:' + bg + '" ' + A(() => add({ k: 'pt' })) + '>Paint touch<b>' + d.cur.pt + '</b></button>' +
+        '<button class="tbtn" style="border-color:' + pc + ';background:' + bg + '" ' + A(() => add({ k: 'rev' })) + '>Reversal<b>' + d.cur.rev + '</b></button><span class="small muted" style="text-align:center">this possession</span></div>';
     }
     // header
     const tf = d.tf, R = d.rules;
@@ -482,6 +483,14 @@
     if (o === 'glance') {
       const pl = d.possList.filter(x => !(x.how === 'end' && x.pts === 0));
       const ppp = l => (l.length ? (l.reduce((a, x) => a + x.pts, 0) / l.length).toFixed(2) : '—');
+      const touchCard = (key, title) => {
+        const sw = E.touchSplits(d, key, null, 'w'), so = E.touchSplits(d, key, null, 'o');
+        const cell = (x, t) => '<b style="color:' + col(t) + '">' + (x.n ? x.ppp.toFixed(2) : '—') + '</b><span class="small muted"> ' + x.n + '</span>';
+        const tot = t => d.possList.filter(x => x.team === t).reduce((a, x) => a + (x[key] || 0), 0) + (d.poss === t ? d.cur[key] : 0);
+        return '<div class="card"><h2>' + esc(title) + ' → pts / poss</h2><div class="kv"><span class="small muted">' + (key === 'pt' ? 'touches' : 'reversals') + '</span><span class="small" style="display:flex;gap:18px"><span style="color:' + col('w') + '">' + esc(g.ours.short) + ' off.</span><span style="color:' + col('o') + '">' + esc(g.opp.short) + ' (our D)</span></span></div>' +
+          sw.map((x, i) => '<div class="kv"><span>' + x.label + '</span><span style="display:flex;gap:18px">' + cell(x, 'w') + cell(so[i], 'o') + '</span></div>').join('') +
+          '<span class="small muted" style="margin-top:auto">Total: ' + esc(g.ours.short) + ' ' + tot('w') + ' · ' + esc(g.opp.short) + ' ' + tot('o') + ' · small number = poss</span></div>';
+      };
       const card = (title, rows, note) => '<div class="card"><h2>' + esc(title) + '</h2>' + (rows.length ? rows.map(([a, b, c]) => '<div class="kv"><span>' + esc(a) + '</span><b style="color:' + (c || 'var(--ink)') + '">' + esc(b) + '</b></div>').join('') : '<span class="muted">Nothing logged yet</span>') + (note ? '<span class="small muted" style="margin-top:auto">' + esc(note) + '</span>' : '') + '</div>';
       const tw = E.teamTotals(d, 'w'), to = E.teamTotals(d, 'o');
       const wp = Object.values(d.players).filter(p => p.t === 'w');
@@ -498,11 +507,11 @@
         card('Fouls', Object.values(d.players).filter(p => p.pf >= 2).sort((a, b) => b.pf - a.pf).slice(0, 6).map(p => [tn(p.t) + ' ' + tag(p), p.pf + ' PF', p.pf >= d.rules.trouble ? 'var(--amber)' : null]), 'Team fouls ' + g.ours.short + ' ' + d.tf.w + ' · ' + g.opp.short + ' ' + d.tf.o + (d.benchT.w + d.benchT.o ? ' · bench T ' + d.benchT.w + '/' + d.benchT.o : '')),
         card('Their threats', Object.values(d.players).filter(p => p.t === 'o').sort((a, b) => b.pts - a.pts).slice(0, 4).map(p => [tag(p), p.pts + ' pts · ' + p.fgm + '/' + p.fga, col('o')]), ''),
         card(g.ours.short + ' looks · open vs contested', looks, 'Made / attempted'),
-        card('Paint touches → pts / poss', E.touchSplits(d, 'pt').map(x => [x.label + ' touch' + (x.label === '1' ? '' : 'es'), x.n ? (x.ppp.toFixed(2) + ' · ' + x.n + ' poss') : '—', x.label === '0' ? 'var(--amber)' : col('w')]), 'Total paint touches: ' + d.possList.filter(x => x.team === 'w').reduce((a, x) => a + (x.pt || 0), 0) + (d.poss === 'w' ? ' + ' + d.cur.pt + ' now' : '')),
+        touchCard('pt', 'Paint touches'),
+        touchCard('rev', 'Ball reversals'),
         card('How points are scored', [['Paint', tw.paintPts + ' / ' + to.paintPts], ['2nd chance', tw.secondChance + ' / ' + to.secondChance], ['Off turnovers', tw.ptsOffTO + ' / ' + to.ptsOffTO]].concat(E.PLAY_TYPES.map(pt => [pt, tw.playPts[pt] + ' / ' + to.playPts[pt]])), g.ours.short + ' / ' + g.opp.short + ' · empty poss ' + tw.empty + '/' + tw.poss + ' · ' + to.empty + '/' + to.poss),
       ];
-      const rev = E.touchSplits(d, 'rev', x => x.theirD === 'Zone');
-      if (rev.some(x => x.n)) cards.splice(2, 0, card('Reversals vs zone → pts / poss', rev.map(x => [x.label + ' reversal' + (x.label === '1' ? '' : 's'), x.n ? (x.ppp.toFixed(2) + ' · ' + x.n + ' poss') : '—', x.label === '0' ? 'var(--amber)' : col('w')]), 'Counted only when their D is set to Zone'));
+
       return '<div class="overlay"><div class="row"><h1>Coach glance · ' + esc(g.ours.short) + ' ' + d.score.w + ' – ' + d.score.o + ' ' + esc(g.opp.short) + '</h1>' + closeBtn() + '</div><div style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(' + (cards.length > 10 ? 4 : 5) + ',1fr);grid-auto-rows:1fr;gap:10px">' + cards.join('') + '</div></div>';
     }
     if (o === 'sub') {

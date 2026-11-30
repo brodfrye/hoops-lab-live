@@ -168,8 +168,8 @@
         break;
       }
       case 'timeout': { d.tos[ev.team][ev.kind]--; say(T(ev.team) + ' timeout · ' + (ev.kind === 0 ? 'full' : '30s') + (ev.gt ? ' · ' + ev.gt : '')); break; }
-      case 'pt': if (d.poss === 'w') { d.cur.pt++; say(T('w') + ' paint touch (' + d.cur.pt + ' this poss)'); } break;
-      case 'rev': if (d.poss === 'w') { d.cur.rev++; say(T('w') + ' ball reversal (' + d.cur.rev + ' this poss)'); } break;
+      case 'pt': d.cur.pt++; say(T(d.poss) + ' paint touch (' + d.cur.pt + ' this poss)'); break;
+      case 'rev': d.cur.rev++; say(T(d.poss) + ' ball reversal (' + d.cur.rev + ' this poss)'); break;
       case 'lb': { const q = P(ev.pid); if (q) { q.lb++; say(tag(q) + ' · loose ball recovered'); } break; }
       case 'ourD': d.ourD = ev.v; say('Our D: ' + ev.v); break;
       case 'theirD': d.theirD = ev.v; say('Their D: ' + ev.v); break;
@@ -231,9 +231,10 @@
     o.empty = poss.filter(x => x.pts === 0).length;
     return o;
   }
-  /* WHS possessions grouped by paint touches / reversals: [{label, n, ppp}] */
-  function touchSplits(d, key, filter) {
-    const l = d.possList.filter(x => x.team === 'w' && !(x.how === 'end' && x.pts === 0) && (!filter || filter(x)));
+  /* a team's possessions grouped by paint touches / reversals: [{label, n, ppp}] */
+  function touchSplits(d, key, filter, team) {
+    team = team || 'w';
+    const l = d.possList.filter(x => x.team === team && !(x.how === 'end' && x.pts === 0) && (!filter || filter(x)));
     return [['0', x => !x[key]], ['1', x => x[key] === 1], ['2+', x => x[key] >= 2]].map(([label, f]) => { const g = l.filter(f); return { label, n: g.length, ppp: ppp(g) }; });
   }
   function pppBy(d, team, key, values) {

@@ -98,9 +98,10 @@
       doc.autoTable({ startY: y1 + 13, margin: { left: x, right: W - x - thirdW }, theme: 'grid', styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: color, textColor: INK }, head: [head], body });
       return doc.lastAutoTable.finalY;
     };
-    const split = l => l.map(x => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—']);
-    const ya = mini(M, game.ours.short + ' paint touches', ['Touches', 'Poss', 'PPP'], split(E.touchSplits(d, 'pt')), cw);
-    const yb = mini(M + thirdW + 12, 'Ball reversals vs zone', ['Reversals', 'Poss', 'PPP'], split(E.touchSplits(d, 'rev', x => x.theirD === 'Zone')), cw);
+    const split = key => { const a = E.touchSplits(d, key, null, 'w'), b = E.touchSplits(d, key, null, 'o'); return a.map((x, i) => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—', b[i].n, b[i].n ? b[i].ppp.toFixed(2) : '—']); };
+    const th = [game.ours.short + ' poss', 'PPP', game.opp.short + ' poss', 'PPP'];
+    const ya = mini(M, 'Paint touches (' + game.opp.short + ' = our defense)', ['Touches'].concat(th), split('pt'), [236, 239, 243]);
+    const yb = mini(M + thirdW + 12, 'Ball reversals (' + game.opp.short + ' = our defense)', ['Reversals'].concat(th), split('rev'), [236, 239, 243]);
     const yc = mini(M + 2 * (thirdW + 12), 'How points are scored', ['', game.ours.short, game.opp.short],
       [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
         .concat(E.PLAY_TYPES.map(pt => [pt + ' pts (FG)', tw.playPts[pt] + ' (' + tw.playAtt[pt].join('/') + ')', to.playPts[pt] + ' (' + to.playAtt[pt].join('/') + ')']))
