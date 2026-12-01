@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -41,7 +41,7 @@
   async function add(evs, next, card) {
     if (!Array.isArray(evs)) evs = [evs];
     if (S.d.final && !evs.every(e => e.k === 'final')) { toast('Game is final'); return; }
-    let seq = S.events.length ? S.events[S.events.length - 1].seq : 0;
+    let seq = S.events.reduce((m, e) => (typeof e.seq === 'number' && isFinite(e.seq) && e.seq > m ? e.seq : m), 0);
     const ins = S.insert;
     let list;
     if (ins) { // adding a missed play in the middle: give it an order number between its neighbours
@@ -142,6 +142,7 @@
       return '<div class="listrow"><div style="flex:1"><div style="font-weight:700">' + esc(g.ours.short) + ' vs ' + esc(opp) + '</div><div class="small muted">' + esc(g.date) + ' · ' + (g.home ? 'Home' : 'Away') + ' · ' + esc(res) + '</div></div>' +
         '<button class="btn" ' + A(() => openGame(g.id)) + '>' + (g.status === 'final' ? 'Open' : 'Resume') + '</button>' +
         '<button class="btn ghost" ' + A(async () => { const evs = await DB.eventsFor(g.id); window.HLPDF.share(g, E.replay(g, evs), g.status === 'final' ? 'final' : 'halftime'); }) + '>PDF</button>' +
+        '<button class="btn ghost" ' + A(async () => { const evs = await DB.eventsFor(g.id); window.HLPDF.share(g, E.replay(g, evs), 'advanced'); }) + '>Advanced</button>' +
         '<button class="btn warn" ' + A(() => confirmBox('Delete ' + g.ours.short + ' vs ' + opp + ' (' + g.date + ')? This cannot be undone.', async () => { await DB.deleteGame(g.id); await loadAll(); render(); })) + '>Delete</button></div>';
     }).join('') || '<p class="muted">No games yet.</p>';
     return '<header class="panel bar hdr"><h1>Hoops Lab Live</h1><span class="small muted">v' + APP_VERSION + ' · ' + storageText() + '</span><span style="margin-left:auto" class="row">' +
@@ -296,18 +297,23 @@
   }
   function shoot(pid) {
     const p = S.pend, three = p.quick ? p.quick === 3 : E.isThree(p.spot.x, p.spot.y);
-    const ev = { k: 'shot', pid, x: p.spot ? +p.spot.x.toFixed(2) : null, y: p.spot ? +p.spot.y.toFixed(2) : null, three, made: !!p.make, contest: p.contest || null, blocked: !!p.blocked, play: p.play || null };
+    const ev = { k: 'shot', pid, x: p.spot ? +p.spot.x.toFixed(2) : null, y: p.spot ? +p.spot.y.toFixed(2) : null, three, made: !!p.make, contest: p.contest || null, blocked: !!p.blocked, play: p.play || null, cre: p.cre || null };
     add(ev, p.make ? { mode: 'assist', pend: { shooter: pid } } : p.blocked ? { mode: 'blkWho', pend: { shooter: pid } } : { mode: 'rebSpot', pend: {} });
   }
   function pickPlayer(id) {
     const d = S.d, p = P(id), m = S.mode, pend = S.pend;
     if (m === 'idle' || m === 'defMenu') { if (p.t === 'w') go('defMenu', { pid: id }); return; }
     if (m === 'shooter') { if (p.t === d.poss) shoot(id); return; }
-    if (m === 'assist') { const sh = P(pend.shooter); if (p.t === sh.t && id !== pend.shooter) add({ k: 'ast', pid: id }); return; }
+    if (m === 'assist') {
+      const sh = P(pend.shooter); if (p.t !== sh.t || id === pend.shooter) return;
+      if (pend.scrPick) { add({ k: 'sast', pid: id }, { mode: 'assist', pend: { shooter: pend.shooter, sastDone: true } }); return; }
+      add({ k: 'ast', pid: id }); return;
+    }
     if (m === 'blkWho') { if (p.t !== d.poss) add({ k: 'blk', pid: id }, { mode: 'rebSpot', pend: {} }); return; }
     if (m === 'rebWho') { const oppO = p.t === 'o' && d.poss === 'o'; add({ k: 'reb', pid: id, team: p.t, x: pend.reb ? +pend.reb.x.toFixed(2) : null, y: pend.reb ? +pend.reb.y.toFixed(2) : null }, oppO ? { mode: 'boxout', pend: {} } : null); return; }
     if (m === 'boxout') { if (p.t === 'w') add({ k: 'boxout', pid: id }); return; }
-    if (m === 'ftWho') { if (pend.fouledTeam && p.t !== pend.fouledTeam) return; prepFT(id); return; }
+    if (m === 'ftAstPre') { if (p.t === 'w') go('ftWho', Object.assign({}, pend, { ftAst: id })); return; }
+    if (m === 'ftWho') { if (pend.fouledTeam && p.t !== pend.fouledTeam) return; if (pend.ftAst && pend.ftAst === id) { toast('That\'s the passer. Tap the player who was fouled.'); return; } prepFT(id); return; }
     if (m === 'toWho') { if (p.t === d.poss) go('toType', { pid: id }); return; }
     if (m === 'toStealer') { if (p.t !== d.poss) add({ k: 'to', pid: pend.pid, ty: pend.ty, stealer: id }); return; }
     if (m === 'chargeBy') { if (p.t === pend.victims) add({ k: 'charge', pid: id }); return; }
@@ -322,10 +328,10 @@
   function finishFT(seq) {
     const pend = S.pend, sh = P(pend.shooter);
     const made = seq.reduce((a, b) => a + b, 0), lastMiss = seq[seq.length - 1] === 0;
-    let next = null;
-    if (made > 0 && sh.t === 'w' && !pend.tech) next = { mode: 'ftAst', pend: { shooter: sh.id, thenReb: lastMiss } };
-    else if (lastMiss && !pend.tech) next = { mode: 'rebSpot', pend: {} };
-    add({ k: 'ft', pid: sh.id, seq, label: pend.label || '', tech: !!pend.tech, erase: !!pend.erase, andOne: pend.expected === 1 && pend.shooting }, next);
+    const next = lastMiss && !pend.tech ? { mode: 'rebSpot', pend: {} } : null;
+    const evs = [{ k: 'ft', pid: sh.id, fts: seq, label: pend.label || '', tech: !!pend.tech, erase: !!pend.erase, andOne: pend.expected === 1 && pend.shooting }];
+    if (pend.ftAst && made > 0 && sh.t === 'w') evs.push({ k: 'ftast', pid: pend.ftAst }); // FT assist counts when at least one free throw goes in
+    add(evs, next);
   }
   function recordFoul(ty) {
     const pend = S.pend, d = S.d;
@@ -350,11 +356,12 @@
     };
   }
   function playChips(pend) {
-    return '<div class="row" style="flex-wrap:nowrap;gap:6px">' + E.PLAY_TYPES.map(c => '<button class="btn sm" style="flex:1;' + (pend.play === c ? 'border:2px solid var(--amber);background:#3A3220;color:var(--ink)' : 'background:transparent') + '" ' + A(() => { pend.play = pend.play === c ? null : c; render(); }) + '>' + c + '</button>').join('') + '</div>';
+    return '<div class="row" style="flex-wrap:nowrap;gap:6px">' + [['CS', 'Catch & shoot'], ['OTD', 'Off dribble']].map(([v, lab]) => '<button class="btn sm" style="flex:1;' + (pend.cre === v ? 'border:2px solid var(--ink);background:var(--line);color:var(--ink)' : 'background:transparent') + '" ' + A(() => { pend.cre = pend.cre === v ? null : v; render(); }) + '>' + lab + '</button>').join('') + '</div>' +
+      '<div class="row" style="flex-wrap:nowrap;gap:6px">' + E.PLAY_TYPES.map(c => '<button class="btn sm" style="flex:1;' + (pend.play === c ? 'border:2px solid var(--amber);background:#3A3220;color:var(--ink)' : 'background:transparent') + '" ' + A(() => { pend.play = pend.play === c ? null : c; render(); }) + '>' + c + '</button>').join('') + '</div>';
   }
   function vLive() {
     const d = S.d, g = S.game, m = S.mode, pend = S.pend;
-    const activeTeams = { shooter: [d.poss], assist: pend.shooter ? [P(pend.shooter).t] : null, blkWho: [E.other(d.poss)], rebWho: ['w', 'o'], boxout: ['w'], ftWho: pend.fouledTeam ? [pend.fouledTeam] : ['w', 'o'], toWho: [d.poss], toStealer: [E.other(d.poss)], chargeBy: [pend.victims], foulWho: ['w', 'o'], ftAst: ['w'] }[m];
+    const activeTeams = { shooter: [d.poss], assist: pend.shooter ? [P(pend.shooter).t] : null, blkWho: [E.other(d.poss)], rebWho: ['w', 'o'], boxout: ['w'], ftWho: pend.fouledTeam ? [pend.fouledTeam] : ['w', 'o'], toWho: [d.poss], toStealer: [E.other(d.poss)], chargeBy: [pend.victims], foulWho: ['w', 'o'], ftAst: ['w'], ftAstPre: ['w'] }[m];
     const chips = t => d.on[t].map(id => {
       const p = P(id), live = activeTeams ? activeTeams.includes(t) : true;
       const last = p.recent.slice(-4), mk = last.reduce((a, b) => a + b, 0);
@@ -388,7 +395,7 @@
         '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
     }
     if (m === 'quick') pop = '<div class="pop" style="left:50%;top:50%;transform:translate(-50%,-50%);width:320px"><span class="small muted">' + esc(tn(d.poss)) + ' shot without a spot</span>' + playChips(pend) + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
-      [[2, true], [3, true], [2, false], [3, false]].map(([v, mk]) => '<button class="bigb" style="' + (mk ? 'border:none;background:' + col(d.poss) + ';color:#0E141B' : '') + '" ' + A(() => go('shooter', { quick: v, make: mk, play: pend.play })) + '>' + v + 'PT ' + (mk ? 'make' : 'miss') + '</button>').join('') + '</div><button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
+      [[2, true], [3, true], [2, false], [3, false]].map(([v, mk]) => '<button class="bigb" style="' + (mk ? 'border:none;background:' + col(d.poss) + ';color:#0E141B' : '') + '" ' + A(() => go('shooter', { quick: v, make: mk, play: pend.play, cre: pend.cre })) + '>' + v + 'PT ' + (mk ? 'make' : 'miss') + '</button>').join('') + '</div><button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
     // defense menu
     let defMenu = '';
     if (m === 'defMenu') {
@@ -397,22 +404,27 @@
       const grid = (list, k) => '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">' + list.map(([lab, r]) => '<button class="mbtn" style="border:1px solid ' + (r === 'good' || r === 'fpu' ? col('w') : 'var(--amber)') + '" ' + A(rec(k, r)) + '>' + lab + '</button>').join('') + '</div>';
       defMenu = '<div class="defmenu" style="border:2px solid ' + col('w') + '"><span style="font-weight:800;font-size:16px">' + esc(tag(dp)) + ' · defense (' + esc(d.ourD) + ')</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="mbtn" style="border:2px solid ' + col('w') + ';background:#3D2226" ' + A(rec('defl')) + '>Deflection</button><button class="mbtn" style="border:2px solid ' + col('w') + ';background:#3D2226" ' + A(rec('lb')) + '>Loose ball</button></div><span class="lbl">On-ball</span>' + grid(E.OB_RESULTS, 'ob') + '<span class="lbl">Closeout</span>' + grid(E.CO_RESULTS, 'co') + '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
     }
-    const banners = { tip: 'Opening tip: who won it?', shooter: 'Tap the ' + tn(d.poss) + ' shooter', assist: 'Assist? Tap the passer, or None', blkWho: 'Who blocked it?', rebSpot: 'Tap where the rebound was secured', rebWho: 'Who got the rebound?', boxout: 'Missed box-out? (optional)', ftCount: 'Shooting foul: how many free throws?', ftWho: pend.fouledTeam ? 'Who was fouled? (' + tn(pend.fouledTeam) + ' shoots)' : 'Who is shooting?', ftAst: 'FT assist? (optional)', toWho: 'Who turned it over? (' + tn(d.poss) + ')', toType: 'Turnover type', toStealer: 'Who caused it? (' + tn(E.other(d.poss)) + ')', chargeBy: 'Charge taken by? (optional)' };
+    const banners = { tip: 'Opening tip: who won it?', shooter: 'Tap the ' + tn(d.poss) + ' shooter', assist: pend.scrPick ? 'Screen assist: tap the screener' : 'Assist? Tap the passer, or None', blkWho: 'Who blocked it?', rebSpot: 'Tap where the rebound was secured', rebWho: 'Who got the rebound?', boxout: 'Missed box-out? (optional)', ftCount: 'Shooting foul: how many free throws?', ftWho: pend.fouledTeam ? 'Who was fouled? (' + tn(pend.fouledTeam) + ' shoots)' : 'Who is shooting?', ftAst: 'FT assist? (optional)', ftAstPre: 'FT assist: whose pass drew the foul?', toWho: 'Who turned it over? (' + tn(d.poss) + ')', toType: 'Turnover type', toStealer: 'Who caused it? (' + tn(E.other(d.poss)) + ')', chargeBy: 'Charge taken by? (optional)' };
     const banner = banners[m] ? '<div class="banner"><span>' + esc(banners[m]) + '</span>' + (m === 'rebSpot' ? '<button style="border:1px solid #0E141B;background:transparent" ' + A(() => go('rebWho', { reb: null })) + '>Skip spot</button>' : '') + (m !== 'tip' ? '<button style="border:none;background:#0E141B;color:#fff" ' + A(() => go('idle')) + '>' + (['assist', 'boxout', 'chargeBy', 'ftAst'].includes(m) ? 'Skip' : 'Cancel') + '</button>' : '') + '</div>' : '';
     // strip
     let strip = '';
-    if (m === 'assist') strip = '<b>Assist</b><span class="muted">tap the passer at the side ·</span>' + sb('None', () => go('idle'));
+    if (m === 'assist') {
+      const ours = P(pend.shooter).t === 'w';
+      if (pend.scrPick) strip = '<b>Screen assist</b><span class="muted">tap the ' + esc(tn('w')) + ' screener ·</span>' + sb('Back', () => go('assist', { shooter: pend.shooter }));
+      else strip = '<b>Assist</b><span class="muted">tap the passer at the side ·</span>' + (ours && !pend.sastDone ? sb('+ Screen assist', () => go('assist', { shooter: pend.shooter, scrPick: true }), col('w'), ';min-width:150px') : '') + (pend.sastDone ? '<span style="color:' + col('w') + '">screen assist added ✓</span>' : '') + sb(pend.sastDone ? 'No pass assist' : 'None', () => go('idle'));
+    }
     else if (m === 'blkWho') strip = '<b>Block</b>' + sb('Unknown', () => go('rebSpot', {}));
     else if (m === 'rebWho') strip = '<b>Team rebound</b>' + sb(tn('w') + ' team', () => add({ k: 'reb', pid: null, team: 'w', x: pend.reb ? pend.reb.x : null, y: pend.reb ? pend.reb.y : null }), col('w')) + sb(tn('o') + ' team', () => add({ k: 'reb', pid: null, team: 'o', x: pend.reb ? pend.reb.x : null, y: pend.reb ? pend.reb.y : null }, d.poss === 'o' ? { mode: 'boxout', pend: {} } : null), col('o')) + '<span class="muted">or tap a player</span>';
     else if (m === 'boxout') strip = '<b>Missed box-out by</b><span class="muted">tap the ' + esc(tn('w')) + ' player, or</span>' + sb('No one', () => go('idle'));
     else if (m === 'ftCount') {
-      const ft = n => () => go('ftWho', { fouledTeam: pend.fouledTeam, expected: n, shooting: true, label: n === 1 ? 'and-one' : n + ' shots' });
+      const ft = n => () => { const np = { fouledTeam: pend.fouledTeam, expected: n, shooting: true, label: n === 1 ? 'and-one' : n + ' shots' }; go(n >= 2 && pend.fouledTeam === 'w' ? 'ftAstPre' : 'ftWho', np); };
       strip = '<b>Free throws</b>' + sb('2 shots (missed 2)', ft(2), col(pend.fouledTeam)) + sb('3 shots (missed 3)', ft(3), col(pend.fouledTeam)) + sb('And-one (1)', ft(1), col(pend.fouledTeam)) + sb('Cancel', () => go('idle'));
     } else if (m === 'ftShots') {
       const sh = P(pend.shooter), seq = pend.seq, exp = pend.expected;
       const addv = v => () => { const ns = seq.concat([v]); if ((pend.oneAndOne && ns.length === 1 && v === 0) || ns.length >= exp) finishFT(ns); else go('ftShots', Object.assign({}, pend, { seq: ns })); };
       strip = '<b>' + esc(tag(sh)) + ' FT (' + (pend.oneAndOne ? '1-and-1' : exp + ' shot' + (exp > 1 ? 's' : '')) + '): ' + (seq.length ? seq.map(v => (v ? '✓' : '✗')).join(' ') : '—') + '</b>' + sb('✓ Made', addv(1), col(sh.t), ';min-width:120px') + sb('✗ Missed', addv(0), null, ';min-width:120px') + sb('Cancel', () => go('idle'));
-    } else if (m === 'ftAst') strip = '<b>FT assist</b><span class="muted">tap the passer, or</span>' + sb('None', () => go(pend.thenReb ? 'rebSpot' : 'idle'));
+    } else if (m === 'ftAstPre') strip = '<b>FT assist</b><span class="muted">tap the ' + esc(tn('w')) + ' player whose pass drew the foul, or</span>' + sb('No assist', () => go('ftWho', Object.assign({}, pend, { ftAst: null })), col('w'), ';min-width:140px');
+    else if (m === 'ftAst') strip = '<b>FT assist</b><span class="muted">tap the passer, or</span>' + sb('None', () => go(pend.thenReb ? 'rebSpot' : 'idle'));
     else if (m === 'toType') strip = '<b>Turnover #' + esc(P(pend.pid).num) + '</b>' + E.TO_TYPES.map(([ty, kind]) => sb(ty, () => {
       if (kind === 'steal' || kind === 'pass') go('toStealer', { pid: pend.pid, ty, kind });
       else if (kind === 'off') go('foulType', { pid: pend.pid, team: P(pend.pid).t, fromTO: true });
@@ -485,9 +497,9 @@
     if (o === 'box') {
       const team = t => {
         const ps = (t === 'w' ? g.ours : g.opp).roster.map(r => P(r.id)).filter(Boolean).sort(E.byNum);
-        const row = (p, bold) => '<tr style="' + (bold ? 'font-weight:800' : '') + '"><td>' + esc(p.num) + '</td><td>' + esc(p.name || '') + (p.id && d.on[t].includes(p.id) ? ' •' : '') + '</td><td>' + (p.secs != null ? Math.round(((p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0)) / 60) : '') + '</td><td>' + p.pts + '</td><td>' + p.fgm + '-' + p.fga + '</td><td>' + p.tpm + '-' + p.tpa + '</td><td>' + p.ftm + '-' + p.fta + '</td><td>' + p.reb + '</td><td>' + p.oreb + '</td><td>' + p.ast + '</td><td>' + (t === 'w' ? p.ftast : '—') + '</td><td>' + p.stl + '</td><td>' + p.blk + '</td><td>' + p.to + '</td><td>' + p.pf + '</td></tr>';
+        const row = (p, bold) => '<tr style="' + (bold ? 'font-weight:800' : '') + '"><td>' + esc(p.num) + '</td><td>' + esc(p.name || '') + (p.id && d.on[t].includes(p.id) ? ' •' : '') + '</td><td>' + (p.secs != null ? Math.round(((p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0)) / 60) : '') + '</td><td>' + p.pts + '</td><td>' + p.fgm + '-' + p.fga + '</td><td>' + p.tpm + '-' + p.tpa + '</td><td>' + p.ftm + '-' + p.fta + '</td><td>' + p.reb + '</td><td>' + p.oreb + '</td><td>' + p.ast + '</td><td>' + (t === 'w' ? p.ftast : '—') + '</td><td>' + (t === 'w' ? p.sast : '—') + '</td><td>' + p.stl + '</td><td>' + p.blk + '</td><td>' + p.to + '</td><td>' + p.pf + '</td></tr>';
         const tot = E.teamTotals(d, t); tot.num = ''; tot.name = 'Team'; tot.secs = null;
-        return '<table class="box" style="color:' + col(t) + '"><thead><tr><th>#</th><th>' + esc(t === 'w' ? g.ours.name : g.opp.name) + '</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>OR</th><th>AST</th><th>FT AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th></tr></thead><tbody style="color:var(--ink)">' + ps.map(p => row(p)).join('') + row(tot, true) + '</tbody></table>';
+        return '<table class="box" style="color:' + col(t) + '"><thead><tr><th>#</th><th>' + esc(t === 'w' ? g.ours.name : g.opp.name) + '</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>OR</th><th>AST</th><th>FT AST</th><th>SCR AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th></tr></thead><tbody style="color:var(--ink)">' + ps.map(p => row(p)).join('') + row(tot, true) + '</tbody></table>';
       };
       return '<div class="overlay"><div class="row"><h1>Box score</h1><span class="muted small">MIN uses the times entered at subs</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:16px">' + team('w') + team('o') + '</div></div>';
     }
@@ -545,7 +557,7 @@
       return '<div class="overlay"><div class="row"><h1>Game menu</h1>' + closeBtn() + '</div><div class="grid2" style="flex:1;align-content:start">' +
         '<div class="card"><h2>Game</h2>' + (!d.final && d.half === 1 ? '<button class="btn" ' + A(() => confirmBox('End the 1st half? Team fouls reset; the arrow team gets the ball.', () => { S.overlay = null; add({ k: 'half' }); })) + '>End 1st half</button>' : '') + (!d.final && d.half === 2 ? '<button class="btn" ' + A(() => confirmBox('End the game? You can still undo.', () => { S.overlay = null; add({ k: 'final' }); })) + '>End game (final)</button>' : '') +
         '<button class="btn" ' + A(() => { S.overlay = 'tosnap'; S.snapId = null; render(); }) + '>Snapshot since last timeout</button><button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +
-        '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
+        '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'advanced')) + '>Advanced statistics report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
     }
     if (o === 'edit') return vEdit();
     if (o === 'tosnap') return S.snapId ? vTimeout() : vSnap();
@@ -625,7 +637,7 @@
       '</div></div>';
   }
   /* ---------- fixing plays: edit details, add missed plays in the right spot ---------- */
-  const EDITABLE = { shot: 1, reb: 1, to: 1, foul: 1, ast: 1, ftast: 1, blk: 1, defl: 1, lb: 1, ob: 1, co: 1, charge: 1, boxout: 1 };
+  const EDITABLE = { sast: 1, shot: 1, reb: 1, to: 1, foul: 1, ast: 1, ftast: 1, blk: 1, defl: 1, lb: 1, ob: 1, co: 1, charge: 1, boxout: 1 };
   function startInsert(afterId) {
     if (S.insert) { toast('Tap Done on the yellow bar first'); return; }
     const pos = S.events.findIndex(e => e.id === afterId) + 1; if (pos <= 0) return;
@@ -644,8 +656,10 @@
   function openEdit(id) {
     if (S.insert) { toast('Tap Done on the yellow bar first'); return; }
     const ev = S.events.find(e => e.id === id); if (!ev) return;
-    const i = S.events.indexOf(ev), nx = S.events[i + 1];
-    S.edit = { id, draft: JSON.parse(JSON.stringify(ev)), ast: ev.k === 'shot' && nx && nx.k === 'ast' ? nx.pid : null, astId: ev.k === 'shot' && nx && nx.k === 'ast' ? nx.id : null };
+    const i = S.events.indexOf(ev), after = [];
+    if (ev.k === 'shot') for (let j = i + 1; j < S.events.length && ['ast', 'sast'].includes(S.events[j].k); j++) after.push(S.events[j]);
+    const a = after.find(e => e.k === 'ast'), sa = after.find(e => e.k === 'sast');
+    S.edit = { id, draft: JSON.parse(JSON.stringify(ev)), ast: a ? a.pid : null, astId: a ? a.id : null, sast: sa ? sa.pid : null, sastId: sa ? sa.id : null };
     S.overlay = 'edit'; render();
   }
   function vEdit() {
@@ -660,8 +674,9 @@
       body = pick('Shooter', team, dr.pid, v => { dr.pid = v; if (ed.ast === v) ed.ast = null; }) +
         choose('Shot value', [['2PT', false], ['3PT', true]], !!dr.three, v => { dr.three = v; }) +
         choose('Defense on the shot', [['Not set', null], ['Open', 'Open'], ['Contested', 'Contested']], dr.contest || null, v => { dr.contest = v; }) +
+        choose('Shot creation', [['Not set', null], ['Catch & shoot', 'CS'], ['Off the dribble', 'OTD']], dr.cre || null, v => { dr.cre = v; }) +
         choose('Play type', [['Half court', null]].concat(E.PLAY_TYPES.map(x => [x, x])), dr.play || null, v => { dr.play = v; }) +
-        (dr.made ? pick('Assist', team, ed.ast, v => { ed.ast = v === dr.pid ? null : v; }, [['No assist', null]]) : '<div class="small muted">Make / miss can\'t be changed here because it changes who had the ball next. Remove the shot and use "Add missed play" instead.</div>');
+        (dr.made ? pick('Assist', team, ed.ast, v => { ed.ast = v === dr.pid ? null : v; }, [['No assist', null]]) + (team === 'w' ? pick('Screen assist', team, ed.sast, v => { ed.sast = v === dr.pid ? null : v; }, [['No screen assist', null]]) : '') : '<div class="small muted">Make / miss can\'t be changed here because it changes who had the ball next. Remove the shot and use "Add missed play" instead.</div>');
     } else if (dr.k === 'reb') body = pick('Rebound by (' + tn(team) + ')', team, dr.pid || null, v => { dr.pid = v; }, [[tn(team) + ' team rebound', null]]);
     else if (dr.k === 'to') {
       body = pick('Turnover by (' + tn(team) + ')', team, dr.pid, v => { dr.pid = v; });
@@ -673,12 +688,23 @@
     return '<div class="overlay"><div class="row"><h1>Edit play</h1><span class="muted" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(title) + '</span><button class="btn ghost" ' + A(() => { S.edit = null; S.overlay = 'plays'; render(); }) + '>Cancel</button><button class="btn pri" style="min-width:140px;height:52px" ' + A(saveEdit) + '>Save</button></div>' +
       '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:12px">' + body + '</div></div>';
   }
+  /* add, change or remove the assist-type play that belongs to a shot */
+  async function fixLinked(shot, k, linkId, pid) {
+    if (linkId && (!shot.made || !pid)) { await DB.del('events', linkId); S.events.splice(S.events.findIndex(e => e.id === linkId), 1); return; }
+    if (linkId && pid) { const a = S.events.find(e => e.id === linkId); a.pid = pid; await DB.put('events', a); return; }
+    if (!linkId && pid && shot.made) {
+      const i = S.events.indexOf(shot), nx = S.events[i + 1], seq = nx ? shot.seq + (nx.seq - shot.seq) / 2 : shot.seq + 1;
+      const a = { id: uid('e'), gameId: S.game.id, seq, at: Date.now(), k, pid, inserted: true };
+      await DB.put('events', a); S.events.splice(i + 1, 0, a);
+    }
+  }
   async function saveEdit() {
     const ed = S.edit, ev = S.events.find(e => e.id === ed.id); if (!ev) return;
     const keep = { id: ev.id, gameId: ev.gameId, seq: ev.seq, at: ev.at };
     Object.keys(ev).forEach(k => delete ev[k]); Object.assign(ev, ed.draft, keep);
     if (ev.k === 'shot' && ev.x != null) { /* keep the court spot; a 2/3 change only fixes the value */ }
     await DB.put('events', ev);
+    if (ev.k === 'shot') await fixLinked(ev, 'sast', ed.sastId, ed.sast);
     if (ev.k === 'shot') {
       const i = S.events.indexOf(ev);
       if (ed.astId && (!ev.made || !ed.ast)) { await DB.del('events', ed.astId); S.events.splice(S.events.findIndex(e => e.id === ed.astId), 1); }

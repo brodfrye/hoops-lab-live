@@ -44,7 +44,7 @@
   function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
 
   function blankPlayer(id, t, num, name) {
-    return { id, t, num, name, pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, reb: 0, oreb: 0, ast: 0, ftast: 0, fd: 0, stl: 0, blk: 0, defl: 0, chg: 0, to: 0, pf: 0, boxmiss: 0, lb: 0,
+    return { id, t, num, name, pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, reb: 0, oreb: 0, ast: 0, ftast: 0, fd: 0, stl: 0, blk: 0, defl: 0, chg: 0, to: 0, pf: 0, boxmiss: 0, lb: 0, pm: 0, sast: 0, astPts: 0, sastPts: 0, ftastPts: 0, onFgm: 0, orebOpp: 0, drebOpp: 0,
       co: { n: 0, good: 0, bl: 0, br: 0, open: 0 }, ob: { n: 0, good: 0, fpu: 0, bl: 0, br: 0, sl: 0 }, recent: [], secs: 0, since: null };
   }
   /* game = { rules, ours:{name,short,color,roster:[{id,num,name}]}, opp:{...}, starters:{w:[ids],o:[ids]} } */
@@ -56,15 +56,19 @@
     game.opp.roster.forEach(p => { players[p.id] = blankPlayer(p.id, 'o', p.num, p.name); });
     const d = { rules: R, score: { w: 0, o: 0 }, halfScore: [], half: 1, tf: { w: 0, o: 0 }, tos: { w: R.timeouts.slice(), o: R.timeouts.slice() },
       poss: 'w', ourD: 'Man', theirD: 'Man', players, on: { w: game.starters.w.slice(), o: game.starters.o.slice() },
-      shots: [], rebs: [], log: [], possList: [], curPts: 0, cur: blankPoss(), arrow: null, lastShot: null, benchT: { w: 0, o: 0 },
+      shots: [], rebs: [], log: [], possList: [], curPts: 0, cur: blankPoss(), toList: [], teamReb: { w: { o: 0, d: 0 }, o: { o: 0, d: 0 } }, arrow: null, lastShot: null, benchT: { w: 0, o: 0 },
       evals: [], lastClock: R.periodSec, final: false, tipped: false };
     ['w', 'o'].forEach(t => { sortOn(d, t); d.on[t].forEach(id => { if (players[id]) players[id].since = R.periodSec; }); });
     return d;
   }
+  /* free-throw results live in ev.fts (v1.4+); games saved earlier kept them in ev.seq */
+  const ftList = ev => (Array.isArray(ev.fts) ? ev.fts : Array.isArray(ev.seq) ? ev.seq : []);
+  /* value of the basket an assist or screen assist created */
+  const shotVal = d => (d.lastShot && d.lastShot.made ? (d.lastShot.three ? 3 : 2) : 0);
   function blankPoss() { return { pt: 0, rev: 0, play: null, oreb: 0, scPts: 0, ato: null }; }
   /* on-court list is always kept in jersey order, whatever order players came in */
   function sortOn(d, t) { d.on[t] = d.on[t].filter(id => d.players[id]).sort((a, b) => byNum(d.players[a], d.players[b])); }
-  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.ourD, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts, ato: c.ato }; }
+  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.ourD, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts, ato: c.ato, onW: d.on.w.slice(), onO: d.on.o.slice() }; }
   const tname = (d, t, game) => (t === 'w' ? (game ? game.ours.short : 'WHS') : (game ? game.opp.short : 'OPP'));
 
   function endPoss(d, how) {
@@ -72,7 +76,7 @@
     d.poss = other(d.poss); d.curPts = 0; d.cur = blankPoss(); d.lastShot = null;
     if (d.atoPending === d.poss) { d.cur.ato = d.poss; d.atoPending = null; }
   }
-  function addPts(d, team, n) { d.score[team] += n; if (team === d.poss) { d.curPts += n; if (d.cur.oreb) d.cur.scPts += n; } }
+  function addPts(d, team, n) { d.score[team] += n; d.on[team].forEach(id => { if (d.players[id]) d.players[id].pm += n; }); d.on[other(team)].forEach(id => { if (d.players[id]) d.players[id].pm -= n; }); if (team === d.poss) { d.curPts += n; if (d.cur.oreb) d.cur.scPts += n; } }
   function tag(p) { return '#' + p.num + ' ' + p.name; }
   function closeStints(d, atSec) {
     Object.values(d.players).forEach(p => { if (p.since != null) { p.secs += Math.max(0, p.since - atSec); p.since = null; } });
@@ -90,17 +94,20 @@
         const q = P(ev.pid); if (!q) break;
         if (q.t !== d.poss) endPoss(d, 'gap'); // a play added later can leave the ball with the wrong team; the shooter's team must have it
         q.fga++; if (ev.three) q.tpa++; q.recent.push(ev.made ? 1 : 0);
-        d.shots.push({ id: ev.id, t: q.t, x: ev.x, y: ev.y, made: !!ev.made, pid: ev.pid, half: d.half, contest: ev.contest || null, blocked: !!ev.blocked, three: !!ev.three, ourD: d.ourD, theirD: d.theirD, play: ev.play || null, second: d.cur.oreb > 0 && q.t === d.poss });
+        d.shots.push({ id: ev.id, t: q.t, x: ev.x, y: ev.y, made: !!ev.made, pid: ev.pid, half: d.half, contest: ev.contest || null, blocked: !!ev.blocked, three: !!ev.three, ourD: d.ourD, theirD: d.theirD, play: ev.play || null, cre: ev.cre || null, second: d.cur.oreb > 0 && q.t === d.poss });
         if (ev.play && q.t === d.poss && !d.cur.play) d.cur.play = ev.play;
-        say(tag(q) + ' · ' + (ev.three ? '3PT' : '2PT') + ' ' + (ev.made ? 'make' : ev.blocked ? 'blocked' : 'miss') + (ev.contest ? ' · ' + ev.contest.toLowerCase() : '') + (ev.play ? ' · ' + ev.play : '') + (ev.x == null ? ' (no spot)' : ''));
-        if (ev.made) { q.fgm++; if (ev.three) q.tpm++; const v = ev.three ? 3 : 2; q.pts += v; addPts(d, q.t, v); endPoss(d, 'made'); d.lastShot = { pid: ev.pid, made: true, three: !!ev.three, team: q.t }; }
+        say(tag(q) + ' · ' + (ev.three ? '3PT' : '2PT') + ' ' + (ev.made ? 'make' : ev.blocked ? 'blocked' : 'miss') + (ev.contest ? ' · ' + ev.contest.toLowerCase() : '') + (ev.cre ? ' · ' + (ev.cre === 'CS' ? 'C&S' : 'OTD') : '') + (ev.play ? ' · ' + ev.play : '') + (ev.x == null ? ' (no spot)' : ''));
+        if (ev.made) { d.on[q.t].forEach(id => { if (d.players[id]) d.players[id].onFgm++; }); q.fgm++; if (ev.three) q.tpm++; const v = ev.three ? 3 : 2; q.pts += v; addPts(d, q.t, v); endPoss(d, 'made'); d.lastShot = { pid: ev.pid, made: true, three: !!ev.three, team: q.t }; }
         else d.lastShot = { pid: ev.pid, made: false, three: !!ev.three, team: q.t, shotId: ev.id, open: true };
         break;
       }
-      case 'ast': { const q = P(ev.pid); if (q) { q.ast++; say('Assist ' + tag(q)); } break; }
+      case 'ast': { const q = P(ev.pid); if (q) { q.ast++; q.astPts += shotVal(d); say('Assist ' + tag(q)); } break; }
+      case 'sast': { const q = P(ev.pid); if (q) { q.sast++; q.sastPts += shotVal(d); say('Screen assist ' + tag(q)); } break; }
       case 'blk': { const q = P(ev.pid); if (q) { q.blk++; say(tag(q) + ' · block'); } break; }
       case 'reb': {
         const off = ev.team === d.poss;
+        d.on[d.poss].forEach(id => { if (d.players[id]) d.players[id].orebOpp++; }); d.on[other(d.poss)].forEach(id => { if (d.players[id]) d.players[id].drebOpp++; });
+        if (!ev.pid) d.teamReb[ev.team][off ? 'o' : 'd']++;
         if (ev.pid) { const q = P(ev.pid); q.reb++; if (off) q.oreb++; say(tag(q) + ' · ' + (off ? 'O-reb' : 'D-reb')); }
         else say(T(ev.team) + ' team ' + (off ? 'O-reb' : 'D-reb'));
         if (ev.x != null) d.rebs.push({ x: ev.x, y: ev.y, off, t: ev.team, half: d.half });
@@ -111,7 +118,7 @@
       }
       case 'boxout': { const q = P(ev.pid); if (q) { q.boxmiss++; say(tag(q) + ' · missed box-out'); } break; }
       case 'to': {
-        const q = P(ev.pid); if (!q) break; if (q.t !== d.poss) endPoss(d, 'gap'); q.to++;
+        const q = P(ev.pid); if (!q) break; if (q.t !== d.poss) endPoss(d, 'gap'); q.to++; d.toList.push({ t: q.t, ty: ev.ty, steal: !!(ev.stealer && ev.stealer !== 'team' && P(ev.stealer)), off: false });
         let txt = tag(q) + ' · TO (' + ev.ty.toLowerCase() + ')';
         if (ev.stealer && ev.stealer !== 'team') { const s = P(ev.stealer); if (s) { s.stl++; txt += ' · steal ' + tag(s); } }
         say(txt); endPoss(d, 'TO');
@@ -123,6 +130,7 @@
         let who = T(team) + (ev.bench ? ' bench / coach' : ' team');
         if (ev.bench) d.benchT[team]++;
         if (ev.pid) { const q = P(ev.pid); q.pf++; who = tag(q); if (offensive) q.to++; }
+        if (offensive && ev.pid) d.toList.push({ t: team, ty: 'Offensive foul', steal: false, off: true });
         const nf = d.tf[team];
         const bonusTxt = !offensive && !ev.bench && ['Common', 'Loose ball'].includes(ev.ty) ? (nf >= d.rules.bonus2 ? ' · double bonus' : nf >= d.rules.bonus1 ? ' · 1-and-1' : '') : '';
         say(who + ' · ' + (ev.bench ? 'technical' : 'foul (' + ev.ty.toLowerCase() + ')') + (ev.pid ? ' · ' + P(ev.pid).pf + ' PF' : '') + bonusTxt);
@@ -139,15 +147,16 @@
           say('Fouled on the shot · miss removed from FGA');
         }
         if (ev.andOne && d.poss !== q.t) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === q.t && lp.how === 'made') { d.possList.pop(); d.poss = q.t; d.curPts = lp.pts; d.cur = { pt: lp.pt, rev: lp.rev, play: lp.play, oreb: lp.oreb, scPts: lp.scPts, ato: lp.ato }; } }
-        const made = ev.seq.reduce((a, b) => a + b, 0), lastMiss = ev.seq[ev.seq.length - 1] === 0;
-        q.fta += ev.seq.length; q.ftm += made; q.pts += made; q.fd++; addPts(d, q.t, made);
-        say(tag(q) + ' · FT ' + made + '/' + ev.seq.length + (ev.label ? ' (' + ev.label + ')' : ''));
+        const fts = ftList(ev);
+        const made = fts.reduce((a, b) => a + b, 0), lastMiss = fts[fts.length - 1] === 0;
+        d.lastFtMade = made; q.fta += fts.length; q.ftm += made; q.pts += made; q.fd++; addPts(d, q.t, made);
+        say(tag(q) + ' · FT ' + made + '/' + fts.length + (ev.label ? ' (' + ev.label + ')' : ''));
         d.lastShot = null;
         if (ev.tech) { if (d.poss !== q.t) endPoss(d, 'other'); }
         else if (!lastMiss && d.poss === q.t) endPoss(d, 'made');
         break;
       }
-      case 'ftast': { const q = P(ev.pid); if (q) { q.ftast++; say('FT assist ' + tag(q)); } break; }
+      case 'ftast': { const q = P(ev.pid); if (q) { q.ftast++; q.ftastPts += d.lastFtMade || 0; say('FT assist ' + tag(q) + ' (' + (d.lastFtMade || 0) + ' made)'); } break; }
       case 'defl': { const q = P(ev.pid); if (q) { q.defl++; d.evals.push({ kind: 'defl', pid: ev.pid, ourD: d.ourD, half: d.half }); say(tag(q) + ' · deflection'); } break; }
       case 'ob': case 'co': {
         const q = P(ev.pid); if (!q) break;
@@ -214,7 +223,7 @@
   function teamTotals(d, t) {
     const ps = Object.values(d.players).filter(p => p.t === t);
     const sum = k => ps.reduce((a, p) => a + p[k], 0);
-    const o = {}; ['pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'reb', 'oreb', 'ast', 'ftast', 'stl', 'blk', 'to', 'pf', 'defl', 'chg', 'boxmiss', 'lb'].forEach(k => (o[k] = sum(k)));
+    const o = {}; ['pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'reb', 'oreb', 'ast', 'ftast', 'stl', 'blk', 'to', 'pf', 'defl', 'chg', 'boxmiss', 'lb', 'sast', 'astPts', 'sastPts', 'ftastPts'].forEach(k => (o[k] = sum(k)));
     const poss = d.possList.filter(x => x.team === t && x.how !== 'end' || (x.team === t && x.how === 'end' && x.pts > 0));
     o.poss = poss.length; o.ppp = ppp(poss);
     o.efg = o.fga ? (o.fgm + 0.5 * o.tpm) / o.fga : null;
@@ -244,6 +253,6 @@
     return values.map(v => { const l = d.possList.filter(x => x.team === team && x[key] === v && !(x.how === 'end' && x.pts === 0)); return { v, n: l.length, ppp: ppp(l) }; });
   }
 
-  const api = { PLAY_TYPES, byNum, touchSplits, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, CO_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
+  const api = { ftList, PLAY_TYPES, byNum, touchSplits, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, CO_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
   if (typeof module !== 'undefined') module.exports = api; else root.HLE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,8 +1,8 @@
 /* Hoops Lab Live service worker: keeps the whole app available with no connection. */
-const VERSION = 'hoopslab-live-v1.3.0';
+const VERSION = 'hoopslab-live-v1.4.0';
 const FILES = [
   './', './index.html', './manifest.webmanifest',
-  './js/engine.js', './js/db.js', './js/ui.js', './js/pdf.js',
+  './js/engine.js', './js/db.js', './js/ui.js', './js/pdf.js', './js/adv.js',
   './vendor/jspdf.umd.min.js', './vendor/jspdf.plugin.autotable.min.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/icon-maskable-512.png'
 ];

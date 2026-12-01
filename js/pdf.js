@@ -58,15 +58,15 @@
       const team = t === 'w' ? game.ours : game.opp;
       const ps = team.roster.map(r => d.players[r.id]).filter(p => p && (p.secs || p.fga || p.fta || p.reb || p.pf || p.to || p.ast || d.on[t].includes(p.id) || p.since != null)).sort(E.byNum);
       const tot = E.teamTotals(d, t);
-      const strip = r => (t === 'w' ? r : r.filter((v, i) => i !== 10));
-      const row = p => strip([p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : '', p.stl, p.blk, p.to, p.pf]);
+      const strip = r => (t === 'w' ? r : r.filter((v, i) => i !== 10 && i !== 11));
+      const row = p => strip([p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : '', t === 'w' ? p.sast : '', p.stl, p.blk, p.to, p.pf]);
       table({
-        head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', t === 'w' ? 'FT AST' : '', 'STL', 'BLK', 'TO', 'PF'].filter((h, i) => t === 'w' || i !== 10)],
-        body: ps.map(row).concat([strip(['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, t === 'w' ? tot.ftast : '', tot.stl, tot.blk, tot.to, tot.pf])]),
+        head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', 'FT AST', 'SCR AST', 'STL', 'BLK', 'TO', 'PF'].filter((h, i) => t === 'w' || (i !== 10 && i !== 11))],
+        body: ps.map(row).concat([strip(['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, t === 'w' ? tot.ftast : '', t === 'w' ? tot.sast : '', tot.stl, tot.blk, tot.to, tot.pf])]),
         headStyles: { fillColor: t === 'w' ? cw : co, textColor: INK, fontStyle: 'bold' },
         didParseCell: c => {
           if (c.section === 'body' && c.row.index === ps.length) c.cell.styles.fontStyle = 'bold';
-          if (c.section === 'body' && c.column.index === (t === 'w' ? 14 : 13) && +c.cell.raw >= d.rules.trouble) c.cell.styles.fillColor = [255, 236, 179];
+          if (c.section === 'body' && c.column.index === (t === 'w' ? 15 : 13) && +c.cell.raw >= d.rules.trouble) c.cell.styles.fillColor = [255, 236, 179];
         }
       });
     };
@@ -202,11 +202,203 @@
   }
   function fileName(game, kind) {
     const clean = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    return clean(game.ours.short) + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : 'game') + '.pdf';
+    return clean(game.ours.short) + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
+  }
+
+  /* ---------------- Advanced Statistics Report (landscape) ---------------- */
+  async function shareFile(blob, name) {
+    const file = new File([blob], name, { type: blob.type });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return 'shared'; }
+    } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return 'downloaded';
+  }
+  function fileName(game, kind) {
+    const clean = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return clean(game.ours.short) + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
+  }
+
+  /* ---------------- Advanced Statistics Report (landscape) ---------------- */
+  function buildAdvanced(game, d) {
+    const A = window.HLA, r = A.report(d, game), MINS = r.MIN;
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: 'landscape' });
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 30;
+    const cw = hex(game.ours.color), co = hex(game.opp.color), cwText = darker(cw, 0.62), coText = darker(co, 0.7);
+    const T = r.teams.w, O = r.teams.o, us = game.ours.short, them = game.opp.short;
+    const p1 = v => (v == null ? '—' : (v * 100).toFixed(1) + '%');
+    const n1 = v => (v == null ? '—' : v.toFixed(1)), n2 = v => (v == null ? '—' : v.toFixed(2));
+    const sg = v => (v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(1));
+    const sgi = v => (v == null ? '—' : (v > 0 ? '+' : '') + v);
+    let y = M;
+    const base = { theme: 'grid', styles: { fontSize: 7.6, cellPadding: 2.3, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, headStyles: { fillColor: [236, 239, 243], textColor: INK, fontStyle: 'bold', fontSize: 7, halign: 'center' }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } } };
+    const table = (opts, x, w) => { doc.autoTable(Object.assign({}, base, { startY: y, margin: { left: x == null ? M : x, right: w == null ? M : W - (x == null ? M : x) - w } }, opts, { styles: Object.assign({}, base.styles, opts.styles || {}), headStyles: Object.assign({}, base.headStyles, opts.headStyles || {}), columnStyles: Object.assign({}, base.columnStyles, opts.columnStyles || {}) })); return doc.lastAutoTable.finalY; };
+    const ensure = h => { if (y + h > H - M - 14) { doc.addPage(); y = M; } };
+    const h2 = (t, sub) => { ensure(40); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...INK); doc.text(t, M, y + 9); const tw = doc.getTextWidth(t); if (sub) { doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED); doc.text(sub, M + tw + 10, y + 9); } y += 15; };
+    const teamCell = (c, i) => { if (c.section === 'body' && c.column.index === 0) { c.cell.styles.textColor = i(c) === 'w' ? cwText : coText; } };
+
+    // header
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...INK);
+    doc.text('Advanced Statistics · ' + game.ours.name + ' ' + d.score.w + ' – ' + d.score.o + ' ' + game.opp.name, M, y + 10);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED);
+    const state = d.final ? 'Final' : (d.half === 1 ? '1st half' : '2nd half') + ' · through ' + E.fmtClock(d.lastClock) + ' (in progress)';
+    doc.text(game.date + ' · ' + (game.home ? 'Home' : 'Away') + ' · ' + state + ' · Coaches only · Source tags: R recorded · D derived from recorded plays · E estimate', M, y + 23);
+    y += 34;
+
+    // 1. Team efficiency & four factors
+    h2('1. Team efficiency and the Four Factors', 'possessions are counted from the play log, not estimated');
+    const ff = (label, a, b, fmt, better) => { const edge = a == null || b == null ? '' : (better === 'high' ? (a > b ? us : a < b ? them : 'even') : (a < b ? us : a > b ? them : 'even')); return [label, fmt(a), fmt(b), edge]; };
+    const yA = y;
+    const left = table({ head: [['Team metric', us, them, 'Edge']], body: [
+      ['Points (R)', T.pts, O.pts, ''],
+      ['Possessions (D, counted)', T.poss, O.poss, ''],
+      ff('Offensive rating · pts / 100 poss (D)', T.ortg, O.ortg, n1, 'high'),
+      ff('Defensive rating · allowed / 100 poss (D)', T.drtg, O.drtg, n1, 'low'),
+      ff('Net rating (D)', T.net, O.net, sg, 'high'),
+      ['Pace · poss per ' + Math.round(r.gameSec / 60) + ' min (E)', r.pace == null ? '—' : n1(r.pace), '', ''],
+      ff('Points per shot attempt (D)', T.pps, O.pps, n2, 'high'),
+      ff('True shooting % (D)', T.ts, O.ts, p1, 'high'),
+      ff('Assist / turnover (D)', T.astTo, O.astTo, n2, 'high'),
+      ff('Assist % · assisted FGM (D)', T.astPct, O.astPct, p1, 'high'),
+      ff('Empty possessions % (D)', T.emptyPct, O.emptyPct, p1, 'low')
+    ], columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 175 } }, didParseCell: c => { if (c.section === 'body' && c.column.index === 3) c.cell.styles.fontStyle = 'bold'; } }, M, 340);
+    y = yA;
+    const right = table({ head: [['Four Factors', us, them, 'Edge']], body: [
+      ff('eFG% · shooting (D)', T.efg, O.efg, p1, 'high'),
+      ff('TOV% · turnovers per poss (D)', T.tovPct, O.tovPct, p1, 'low'),
+      ff('ORB% · offensive rebounding (D)', T.orbPct, O.orbPct, p1, 'high'),
+      ff('FT rate · FTA per FGA (D)', T.ftr, O.ftr, n2, 'high'),
+      ['', '', '', ''],
+      ff('DRB% · defensive rebounding (D)', T.drbPct, O.drbPct, p1, 'high'),
+      ff('FT% (D)', T.ftPct, O.ftPct, p1, 'high'),
+      ff('FTA per possession (D)', T.ftaPerPoss, O.ftaPerPoss, n2, 'high'),
+      ff('Share of points from FTs (D)', T.ftShare, O.ftShare, p1, null),
+      ff('3PA rate · 3PA per FGA (D)', T.tpaRate, O.tpaRate, p1, null),
+      ['Paint · 2nd chance · off TO pts (D)', T.paintPts + ' · ' + T.secondChance + ' · ' + T.ptsOffTO, O.paintPts + ' · ' + O.secondChance + ' · ' + O.ptsOffTO, '']
+    ], columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 165 } }, didParseCell: c => { if (c.section === 'body' && c.column.index === 3) c.cell.styles.fontStyle = 'bold'; } }, M + 352, W - 2 * M - 352);
+    y = Math.max(left, right) + 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+    doc.text('— = not enough data yet. Ratings and per-possession rates need ' + MINS.teamPoss + '+ possessions; shooting rates need ' + MINS.teamFga + '+ attempts; rebound rates need ' + MINS.rebChances + '+ chances.', M, y + 8);
+    y += 16;
+
+    // 2. Defense: chaos
+    h2('2. Defensive disruption · Chaos Rate (' + us + ')', 'disruptive plays per 100 opponent possessions; each play counted once');
+    const cp = T.chaosParts || {};
+    table({ head: [['Chaos Rate (D)', 'Chaos plays (R)', 'Deflections', 'Steals', 'Blocks', 'Charges', 'Forced pickups', 'Loose balls', 'Other forced TOs', 'Opp TO% (D)', 'Opp poss']], body: [[
+      T.chaosRate == null ? '—' : n1(T.chaosRate), T.chaosEvents || 0, cp.deflections, cp.steals, cp.blocks, cp.charges, cp.forcedPickups, cp.looseBalls, cp.otherForcedTO, p1(T.forcedTOPct), O.poss]],
+      columnStyles: { 0: { halign: 'center', fontStyle: 'bold', fillColor: [255, 236, 236] } } });
+    y = doc.lastAutoTable.finalY + 10;
+
+    // 3. Shot profile
+    h2('3. Shot profile', 'share of field-goal attempts, FG% and points per shot (PPS) by location, creation, defense and play type');
+    const sp = (t, key) => r.shots[t][key];
+    const rowsFor = key => sp('w', key).map((g, i) => { const h = sp('o', key)[i]; const cell = x => (x.fga ? x.fgm + '/' + x.fga : '—'); const pct = x => (x.fga >= MINS.zoneFga ? p1(x.fgPct) : x.fga ? 'small' : '—'); return [g.label, cell(g), p1(g.share), pct(g), g.fga >= MINS.zoneFga ? n2(g.pps) : '—', cell(h), p1(h.share), pct(h), h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; });
+    const shotHead = [['', us + ' FGM/FGA', 'Share', 'FG%', 'PPS', them + ' FGM/FGA', 'Share', 'FG%', 'PPS']];
+    const half = (W - 2 * M - 12) / 2;
+    ensure(150); let ys = y;
+    const s1 = table({ head: [['Location'].concat(shotHead[0].slice(1))], body: rowsFor('zones'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M, half);
+    y = ys;
+    const s2 = table({ head: [['Creation'].concat(shotHead[0].slice(1))], body: rowsFor('creation'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M + half + 12, half);
+    y = Math.max(s1, s2) + 6; ys = y;
+    const s3 = table({ head: [['Defense on shot'].concat(shotHead[0].slice(1))], body: rowsFor('contest'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M, half);
+    y = ys;
+    const s4 = table({ head: [['Play type'].concat(shotHead[0].slice(1))], body: rowsFor('play').concat([[r.shots.w.second.label].concat((() => { const g = r.shots.w.second, h = r.shots.o.second; return [g.fga ? g.fgm + '/' + g.fga : '—', p1(g.share), g.fga >= MINS.zoneFga ? p1(g.fgPct) : '—', g.fga >= MINS.zoneFga ? n2(g.pps) : '—', h.fga ? h.fgm + '/' + h.fga : '—', p1(h.share), h.fga >= MINS.zoneFga ? p1(h.fgPct) : '—', h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; })())]), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M + half + 12, half);
+    y = Math.max(s3, s4) + 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+    doc.text('FG% and PPS are shown once a group has at least ' + MINS.zoneFga + ' attempts. C&S / OTD, Open / Contested and play type only cover shots you tagged; "Not tagged" shows how many were left blank.', M, y + 8); y += 14;
+
+    // 4. Individual advanced
+    doc.addPage(); y = M;
+    h2('4. ' + game.ours.name + ' individual advanced statistics', 'on-court numbers need ' + MINS.possOn + '+ possessions; off-court needs ' + MINS.possOff + '+');
+    const pw = r.players.w;
+    const flag = (v, small, f) => (v == null ? '—' : f(v) + (small ? '*' : ''));
+    const indHead = [['Player', 'MIN (E)', 'PTS', '+/- (D)', 'On ORtg', 'On DRtg', 'On Net', 'On-Off (D)', 'APM (E)', 'USG% (D)', 'TS% (D)', 'eFG% (D)', 'PPU (D)', 'AST% (D)', 'AST/TO', 'TOV% (D)', 'ORB% (D)', 'DRB% (D)', 'Chaos /100 (D)', 'Game Score (D)']];
+    const rankCols = { 3: 'pm', 7: 'onOff', 8: 'apm', 10: 'ts', 13: 'astPct', 18: 'chaosRate', 19: 'gmsc' };
+    const ranks = {};
+    Object.entries(rankCols).forEach(([ci, k]) => { const vals = pw.filter(p => p[k] != null && !(k === 'ts' && p.smallShots)).map(p => p[k]).sort((a, b) => b - a); ranks[ci] = vals.slice(0, 1)[0]; });
+    table({ head: indHead, body: pw.map(p => ['#' + p.num + ' ' + (p.name || ''), p.min.toFixed(1), p.pts, sgi(p.pm), n1(p.onOrtg), n1(p.onDrtg), sg(p.onNet), sg(p.onOff), r.apm ? sg(p.apm) : 'n/a', n1(p.usg), flag(p.ts, p.smallShots, p1), flag(p.efg, p.smallShots, p1), p.ppu == null ? '—' : n2(p.ppu), n1(p.astPct), p.astTo == null ? (p.ast ? p.ast + '-0' : '—') : n2(p.astTo), n1(p.tovPct), n1(p.orbPct), n1(p.drbPct), n1(p.chaosRate), p.gmsc.toFixed(1)]),
+      styles: { fontSize: 7.2, cellPadding: 2.1 }, headStyles: { fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 82 } },
+      didParseCell: c => {
+        if (c.section !== 'body') return;
+        const k = rankCols[c.column.index], p = pw[c.row.index]; if (!k || p[k] == null) return;
+        if (p[k] === ranks[c.column.index] && !(k === 'ts' && p.smallShots)) { c.cell.styles.fillColor = [255, 236, 236]; c.cell.styles.fontStyle = 'bold'; }
+        if ((k === 'pm' || k === 'onOff' || k === 'apm') && p[k] < 0) c.cell.styles.textColor = [176, 40, 40];
+      } });
+    y = doc.lastAutoTable.finalY + 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+    doc.text('Shaded = team leader in that column. * = fewer than ' + MINS.shots + ' shooting attempts (small sample). APM: ' + (r.apm ? 'single-game estimate from ' + r.apm.poss + ' possessions, heavily shrunk toward 0; most reliable over a season.' : 'needs ' + MINS.apmPoss + '+ possessions (about a full game); shown as n/a until then.'), M, y + 8);
+    y += 16;
+
+    // leaders
+    const lead = (title, k, f, filt) => { const l = pw.filter(p => p[k] != null && (!filt || filt(p))).sort((a, b) => b[k] - a[k]).slice(0, 3); return [title, l.map(p => '#' + p.num + ' ' + f(p[k])).join('   ') || '—']; };
+    const yL = y;
+    const ly = table({ head: [['Team leaders', 'Top 3']], body: [
+      lead('Plus / minus', 'pm', sgi), lead('On-Off net rating', 'onOff', sg), lead('True shooting (5+ attempts)', 'ts', p1, p => !p.smallShots), lead('Usage', 'usg', n1),
+      lead('Points responsible for', 'prf', v => String(v)), lead('Chaos per 100 poss', 'chaosRate', n1), lead('Game Score', 'gmsc', v => v.toFixed(1))
+    ], columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 130 }, 1: { halign: 'left' } } }, M, 340);
+    // lineups
+    y = yL;
+    const nm = id => '#' + d.players[id].num;
+    const lu = r.lineups.slice(0, 8);
+    const ly2 = table({ head: [['Lineup (' + us + ')', 'Poss (off/def)', 'Pts for–against', '+/-', 'ORtg', 'DRtg', 'Net (D)']], body: lu.map(l => [l.ids.map(nm).join(' '), l.offPoss + ' / ' + l.defPoss, l.ptsFor + '–' + l.ptsAgainst, sgi(l.pm), l.offPoss >= 3 ? n1(l.ortg) : '—', l.defPoss >= 3 ? n1(l.drtg) : '—', l.net == null ? 'small' : sg(l.net)]),
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 120 } }, didParseCell: c => { if (c.section === 'body' && c.column.index === 6) { const v = lu[c.row.index].net; if (v != null) c.cell.styles.textColor = v < 0 ? [176, 40, 40] : [30, 120, 60]; } } }, M + 352, W - 2 * M - 352);
+    y = Math.max(ly, ly2) + 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+    doc.text('Lineups with the most possessions (both ends). Net rating shown once a lineup has ' + MINS.lineupPoss + '+ possessions.', M + 352, y + 8); y += 16;
+
+    // points responsible for
+    h2('Points responsible for (' + us + ')', 'own points + value of every basket or free throw they set up');
+    const teamPts = d.score.w;
+    const prfRows = pw.slice().sort((a, b) => b.prf - a.prf);
+    table({ head: [['Player', 'Own points (R)', 'Assists (R)', 'Assist pts (D)', 'Screen assists (R)', 'Screen assist pts (D)', 'FT assists (R)', 'FT assist pts (D)', 'Points responsible for (D)', 'Share of team pts (D)']],
+      body: prfRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.pts, p.ast, p.astPts, p.sast, p.sastPts, p.ftast, p.ftastPts, p.prf, teamPts ? (100 * p.prf / teamPts).toFixed(0) + '%' : '—']),
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 }, 8: { fontStyle: 'bold', fillColor: [255, 236, 236] } } });
+    y = doc.lastAutoTable.finalY + 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+    doc.text('An assist or screen assist is worth the basket it set up (2 or 3). A FT assist is worth the free throws actually made. Shares add up to more than 100% because one basket can credit the scorer, the passer and the screener.', M, y + 8);
+    y += 16;
+
+    // opponent individual (short)
+    h2('5. ' + game.opp.name + ' individual (scouting)');
+    table({ head: [['Player', 'MIN (E)', 'PTS', 'FG', '3PT', 'FT', '+/- (D)', 'USG% (D)', 'TS% (D)', 'TOV% (D)', 'ORB% (D)', 'DRB% (D)', 'Game Score (D)']], body: r.players.o.map(p => ['#' + p.num + ' ' + (p.name || ''), p.min.toFixed(1), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, sgi(p.pm), n1(p.usg), flag(p.ts, p.smallShots, p1), n1(p.tovPct), n1(p.orbPct), n1(p.drbPct), p.gmsc.toFixed(1)]),
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 } }, headStyles: { fillColor: [222, 234, 252] } });
+    y = doc.lastAutoTable.finalY + 10;
+
+    // 6. Definitions
+    doc.addPage(); y = M;
+    h2('6. How each number is calculated');
+    const defs = [
+      ['Possessions (D)', 'Counted directly: a possession ends on a made basket (or last FT), a defensive rebound, a turnover or the end of a half. Offensive rebounds continue the same possession.'],
+      ['Offensive / Defensive rating (D)', 'Points scored / allowed per 100 possessions = 100 × points ÷ possessions. Net rating = ORtg − DRtg.'],
+      ['Pace (E)', 'Average possessions per team, scaled to a full ' + Math.round(r.gameSec / 60) + '-minute game from the time elapsed. Elapsed time comes from the clock times you enter, so it is an estimate (shown after 5 minutes).'],
+      ['Four Factors (D)', 'eFG% = (FGM + 0.5 × 3PM) ÷ FGA.  TOV% = turnovers ÷ possessions.  ORB% = offensive rebounds ÷ (own offensive + opponent defensive rebounds), team rebounds included.  FT rate = FTA ÷ FGA.'],
+      ['True shooting % (D)', 'PTS ÷ (2 × (FGA + 0.44 × FTA)). Counts 3s and free throws; 0.44 approximates how many free throws use a possession.'],
+      ['Plus / minus (D)', 'Points for minus points against while the player was on the floor, from the substitutions you enter. Team +/- across the five players equals 5 × the score margin.'],
+      ['On / Off (D)', 'On Net = net rating while on the floor; Off Net = while on the bench; On-Off = the difference. Needs ' + MINS.possOn + '+ possessions on and off. Lineups are recorded at the end of each possession.'],
+      ['Adjusted plus / minus, APM (E)', 'Ridge regression on every lineup-vs-lineup stretch: each stretch\'s net points per 100 possessions is split among the ten players on the floor, accounting for teammates and opponents, and shrunk toward 0 (λ = ' + (r.apm ? r.apm.lambda : 150) + ' possessions). Shown with ' + MINS.apmPoss + '+ possessions; one game is directional only. It becomes meaningful across a season.'],
+      ['Usage % (D)', '100 × (FGA + 0.44 × FTA + TO) ÷ team possessions while the player was on the floor: the share of possessions the player finished.'],
+      ['Points per used possession, PPU (D)', 'PTS ÷ (FGA + 0.44 × FTA + TO).'],
+      ['Assist % (D)', '100 × AST ÷ (team field goals made while on the floor − own field goals made). Shown when that base is ' + MINS.astBase + '+.'],
+      ['Turnover % (D)', '100 × TO ÷ (FGA + 0.44 × FTA + TO).'],
+      ['ORB% / DRB% individual (D)', '100 × player offensive (defensive) rebounds ÷ rebound chances while on the floor. Shown at ' + MINS.rebChances + '+ chances.'],
+      ['Chaos Rate (D)', 'Disruptive plays per 100 opponent possessions: deflections + steals + blocks + charges taken + forced pickups + loose balls recovered + opponent turnovers that were not steals or offensive fouls (travels, violations, out of bounds). Each play is counted once. Individual Chaos /100 uses opponent possessions while the player was on the floor. ' + them + ' has no Chaos Rate because deflections, pickups and loose balls are only tracked for ' + us + '.'],
+      ['Points responsible for (D)', 'Own points + assist points (value of the basket: 2 or 3) + screen assist points (value of the basket the screen freed up) + FT assist points (free throws made after the pass that drew the shooting foul). Shared credit, so players can add up to more than the team total.'],
+      ['Game Score (D)', 'PTS + 0.4 FGM − 0.7 FGA − 0.4 (FTA − FTM) + 0.7 OREB + 0.3 DREB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TO (Hollinger). A single-number summary of the box score; about 10 is a solid game.'],
+      ['Minutes (E)', 'From the clock times entered at substitutions; time between entries is assumed continuous.'],
+      ['Small samples', 'A dash (—) means not enough data yet. * marks percentages from fewer than ' + MINS.shots + ' shooting attempts. Halftime versions of this report use the same rules.']
+    ];
+    table({ body: defs, styles: { fontSize: 7.8, cellPadding: 3.2, halign: 'left', valign: 'top' }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 170, halign: 'left' }, 1: { halign: 'left' } } });
+
+    const pages = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED); doc.text('Hoops Lab Live · Advanced Statistics · coaches only · page ' + i + ' of ' + pages, W / 2, H - 12, { align: 'center' }); }
+    return doc;
   }
   async function share(game, d, kind) {
-    const doc = build(game, d, kind);
+    const doc = kind === 'advanced' ? buildAdvanced(game, d) : build(game, d, kind);
     return shareFile(doc.output('blob'), fileName(game, kind));
   }
-  window.HLPDF = { build, share, shareFile, fileName };
+  window.HLPDF = { build, buildAdvanced, share, shareFile, fileName };
 })();
