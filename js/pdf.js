@@ -28,7 +28,7 @@
     doc.text(game.ours.name + ' ' + d.score.w + ' – ' + d.score.o + ' ' + game.opp.name, M, y + 10);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...MUTED);
     const label = kind === 'halftime' ? (d.half === 1 && !d.final ? 'Halftime report (in progress)' : 'Halftime report') : (d.final ? 'Game report · Final' : 'Game report · in progress');
-    doc.text(label + ' · ' + game.date + ' · ' + (game.home ? 'Home' : 'Away') + ' · Coaches only', M, y + 24);
+    doc.text((game.level === 'jv' ? 'JV · ' : 'Varsity · ') + label + ' · ' + game.date + ' · ' + (game.home ? 'Home' : 'Away') + ' · Coaches only', M, y + 24);
     const hs = d.halfScore || [];
     const byHalf = hs.length ? hs.map((s, i) => { const prev = i ? hs[i - 1] : { w: 0, o: 0 }; return (i ? '2nd' : '1st') + ' ' + (s.w - prev.w) + '–' + (s.o - prev.o); }).join(' · ') : '';
     doc.text(byHalf, W - M, y + 24, { align: 'right' });
@@ -202,23 +202,7 @@
   }
   function fileName(game, kind) {
     const clean = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    return clean(game.ours.short) + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
-  }
-
-  /* ---------------- Advanced Statistics Report (landscape) ---------------- */
-  async function shareFile(blob, name) {
-    const file = new File([blob], name, { type: blob.type });
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return 'shared'; }
-    } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    return 'downloaded';
-  }
-  function fileName(game, kind) {
-    const clean = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    return clean(game.ours.short) + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
+    return clean(game.ours.short) + (game.level === 'jv' ? '-JV' : '') + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
   }
 
   /* ---------------- Advanced Statistics Report (landscape) ---------------- */
@@ -245,7 +229,7 @@
     doc.text('Advanced Statistics · ' + game.ours.name + ' ' + d.score.w + ' – ' + d.score.o + ' ' + game.opp.name, M, y + 10);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED);
     const state = d.final ? 'Final' : (d.half === 1 ? '1st half' : '2nd half') + ' · through ' + E.fmtClock(d.lastClock) + ' (in progress)';
-    doc.text(game.date + ' · ' + (game.home ? 'Home' : 'Away') + ' · ' + state + ' · Coaches only · Source tags: R recorded · D derived from recorded plays · E estimate', M, y + 23);
+    doc.text((game.level === 'jv' ? 'JV · ' : 'Varsity · ') + game.date + ' · ' + (game.home ? 'Home' : 'Away') + ' · ' + state + ' · Coaches only · Source tags: R recorded · D derived from recorded plays · E estimate', M, y + 23);
     y += 34;
 
     // 1. Team efficiency & four factors
@@ -372,21 +356,21 @@
     h2('6. How each number is calculated');
     const defs = [
       ['Possessions (D)', 'Counted directly: a possession ends on a made basket (or last FT), a defensive rebound, a turnover or the end of a half. Offensive rebounds continue the same possession.'],
-      ['Offensive / Defensive rating (D)', 'Points scored / allowed per 100 possessions = 100 × points ÷ possessions. Net rating = ORtg − DRtg.'],
+      ['Offensive / Defensive rating (D)', 'Points scored / allowed per 100 possessions = 100 × points ÷ possessions. Net rating = ORtg - DRtg.'],
       ['Pace (E)', 'Average possessions per team, scaled to a full ' + Math.round(r.gameSec / 60) + '-minute game from the time elapsed. Elapsed time comes from the clock times you enter, so it is an estimate (shown after 5 minutes).'],
       ['Four Factors (D)', 'eFG% = (FGM + 0.5 × 3PM) ÷ FGA.  TOV% = turnovers ÷ possessions.  ORB% = offensive rebounds ÷ (own offensive + opponent defensive rebounds), team rebounds included.  FT rate = FTA ÷ FGA.'],
       ['True shooting % (D)', 'PTS ÷ (2 × (FGA + 0.44 × FTA)). Counts 3s and free throws; 0.44 approximates how many free throws use a possession.'],
       ['Plus / minus (D)', 'Points for minus points against while the player was on the floor, from the substitutions you enter. Team +/- across the five players equals 5 × the score margin.'],
       ['On / Off (D)', 'On Net = net rating while on the floor; Off Net = while on the bench; On-Off = the difference. Needs ' + MINS.possOn + '+ possessions on and off. Lineups are recorded at the end of each possession.'],
-      ['Adjusted plus / minus, APM (E)', 'Ridge regression on every lineup-vs-lineup stretch: each stretch\'s net points per 100 possessions is split among the ten players on the floor, accounting for teammates and opponents, and shrunk toward 0 (λ = ' + (r.apm ? r.apm.lambda : 150) + ' possessions). Shown with ' + MINS.apmPoss + '+ possessions; one game is directional only. It becomes meaningful across a season.'],
+      ['Adjusted plus / minus, APM (E)', 'Ridge regression on every lineup-vs-lineup stretch: each stretch\'s net points per 100 possessions is split among the ten players on the floor, accounting for teammates and opponents, and shrunk toward 0 (lambda = ' + (r.apm ? r.apm.lambda : 150) + ' possessions). Shown with ' + MINS.apmPoss + '+ possessions; one game is directional only. It becomes meaningful across a season.'],
       ['Usage % (D)', '100 × (FGA + 0.44 × FTA + TO) ÷ team possessions while the player was on the floor: the share of possessions the player finished.'],
       ['Points per used possession, PPU (D)', 'PTS ÷ (FGA + 0.44 × FTA + TO).'],
-      ['Assist % (D)', '100 × AST ÷ (team field goals made while on the floor − own field goals made). Shown when that base is ' + MINS.astBase + '+.'],
+      ['Assist % (D)', '100 × AST ÷ (team field goals made while on the floor - own field goals made). Shown when that base is ' + MINS.astBase + '+.'],
       ['Turnover % (D)', '100 × TO ÷ (FGA + 0.44 × FTA + TO).'],
       ['ORB% / DRB% individual (D)', '100 × player offensive (defensive) rebounds ÷ rebound chances while on the floor. Shown at ' + MINS.rebChances + '+ chances.'],
       ['Chaos Rate (D)', 'Disruptive plays per 100 opponent possessions: deflections + steals + blocks + charges taken + forced pickups + loose balls recovered + opponent turnovers that were not steals or offensive fouls (travels, violations, out of bounds). Each play is counted once. Individual Chaos /100 uses opponent possessions while the player was on the floor. ' + them + ' has no Chaos Rate because deflections, pickups and loose balls are only tracked for ' + us + '.'],
       ['Points responsible for (D)', 'Own points + assist points (value of the basket: 2 or 3) + screen assist points (value of the basket the screen freed up) + FT assist points (free throws made after the pass that drew the shooting foul). Shared credit, so players can add up to more than the team total.'],
-      ['Game Score (D)', 'PTS + 0.4 FGM − 0.7 FGA − 0.4 (FTA − FTM) + 0.7 OREB + 0.3 DREB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TO (Hollinger). A single-number summary of the box score; about 10 is a solid game.'],
+      ['Game Score (D)', 'PTS + 0.4 FGM - 0.7 FGA - 0.4 (FTA - FTM) + 0.7 OREB + 0.3 DREB + STL + 0.7 AST + 0.7 BLK - 0.4 PF - TO (Hollinger). A single-number summary of the box score; about 10 is a solid game.'],
       ['Minutes (E)', 'From the clock times entered at substitutions; time between entries is assumed continuous.'],
       ['Small samples', 'A dash (—) means not enough data yet. * marks percentages from fewer than ' + MINS.shots + ' shooting attempts. Halftime versions of this report use the same rules.']
     ];

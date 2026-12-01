@@ -6,13 +6,16 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
   const OUR_DEFAULT = { id: 'whs', name: 'WHS', short: 'WHS', color: '#FF8A8A', ours: true, level: 'varsity', roster: [] };
+  const JV_DEFAULT = { id: 'whs-jv', name: 'WHS JV', short: 'WHS', color: '#FF8A8A', ours: true, level: 'jv', roster: [] };
+  const LEVEL_NAME = { varsity: 'Varsity', jv: 'JV' };
+  const lvl = x => (x && x.level) || 'varsity';
 
-  const S = { kp: null, card: null, view: 'home', teams: [], games: [], game: null, events: [], d: null, mode: 'idle', pend: {}, overlay: null, actions: {}, persist: '', setup: null, teamEdit: null, busy: false };
+  const S = { level: 'varsity', kp: null, card: null, view: 'home', teams: [], games: [], game: null, events: [], d: null, mode: 'idle', pend: {}, overlay: null, actions: {}, persist: '', setup: null, teamEdit: null, busy: false };
   function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms || 1800); }
   function act(fn) { const k = 'a' + Object.keys(S.actions).length; S.actions[k] = fn; return k; }
   const A = fn => 'data-a="' + act(fn) + '"';
@@ -21,17 +24,23 @@
   async function loadAll() {
     S.teams = await DB.all('teams');
     if (!S.teams.find(t => t.ours)) { await DB.put('teams', OUR_DEFAULT); S.teams = await DB.all('teams'); }
-    for (const t of S.teams) if (t.ours && !t.level) { t.level = 'varsity'; await DB.put('teams', t); }
+    for (const t of S.teams) if (!t.level) { t.level = 'varsity'; await DB.put('teams', t); } // everything saved before JV existed is varsity
+    if (!S.teams.find(t => t.ours && t.level === 'jv')) { await DB.put('teams', JV_DEFAULT); S.teams = await DB.all('teams'); }
     const games = await DB.all('games');
     for (const g of games) { // add team / season / mode fields to games saved by v1.0
       if (!g.level || !g.season || !g.mode || !g.periodSec) { g.level = g.level || 'varsity'; g.season = g.season || seasonOf(g.date); g.mode = g.mode || 'live'; g.periodSec = g.periodSec || LEVEL_SEC[g.level]; await DB.put('games', g); }
     }
     S.games = games.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
   }
-  const ourTeam = () => S.teams.find(t => t.ours);
+  /* Varsity and JV are kept completely apart: their own roster (separate player records, so a player on both
+     teams has separate varsity and JV stats), their own opponents, games and half length. */
+  const ourTeam = () => S.teams.find(t => t.ours && lvl(t) === S.level);
+  const levelOpps = () => S.teams.filter(t => !t.ours && lvl(t) === S.level);
+  const levelGames = () => S.games.filter(g => lvl(g) === S.level);
+  async function setLevel(l) { S.level = l; await DB.put('meta', { key: 'level', value: l }); }
   async function openGame(id) {
     const g = await DB.get('games', id); if (!g) return;
-    S.game = g; S.events = await DB.eventsFor(id);
+    S.game = g; S.events = await DB.eventsFor(id); await setLevel(lvl(g));
     S.d = E.replay(g, S.events);
     S.mode = S.d.tipped || S.events.length ? 'idle' : 'tip'; S.pend = {}; S.overlay = null; S.view = 'live';
     await DB.put('meta', { key: 'lastGame', value: id });
@@ -136,7 +145,7 @@
   /* ---------- home ---------- */
   function vHome() {
     const our = ourTeam();
-    const games = S.games.map(g => {
+    const games = levelGames().map(g => {
       const opp = g.opp ? g.opp.name : '';
       const res = g.final ? (g.final.w + '–' + g.final.o) : 'in progress';
       return '<div class="listrow"><div style="flex:1"><div style="font-weight:700">' + esc(g.ours.short) + ' vs ' + esc(opp) + '</div><div class="small muted">' + esc(g.date) + ' · ' + (g.home ? 'Home' : 'Away') + ' · ' + esc(res) + '</div></div>' +
@@ -144,15 +153,17 @@
         '<button class="btn ghost" ' + A(async () => { const evs = await DB.eventsFor(g.id); window.HLPDF.share(g, E.replay(g, evs), g.status === 'final' ? 'final' : 'halftime'); }) + '>PDF</button>' +
         '<button class="btn ghost" ' + A(async () => { const evs = await DB.eventsFor(g.id); window.HLPDF.share(g, E.replay(g, evs), 'advanced'); }) + '>Advanced</button>' +
         '<button class="btn warn" ' + A(() => confirmBox('Delete ' + g.ours.short + ' vs ' + opp + ' (' + g.date + ')? This cannot be undone.', async () => { await DB.deleteGame(g.id); await loadAll(); render(); })) + '>Delete</button></div>';
-    }).join('') || '<p class="muted">No games yet.</p>';
-    return '<header class="panel bar hdr"><h1>Hoops Lab Live</h1><span class="small muted">v' + APP_VERSION + ' · ' + storageText() + '</span><span style="margin-left:auto" class="row">' +
-      '<button class="btn" ' + A(() => { S.teamEdit = { id: our.id, text: rosterText(our), name: our.name, short: our.short, color: our.color, ours: true }; S.view = 'team'; render(); }) + '>' + esc(our.short) + ' roster (' + our.roster.length + ')</button>' +
+    }).join('') || '<p class="muted">No ' + LEVEL_NAME[S.level] + ' games yet.</p>';
+    const lvBtn = l => '<button class="btn sm" style="min-width:110px;font-size:16px;' + (S.level === l ? 'border:3px solid var(--ours);background:#3D2226;font-weight:900' : '') + '" ' + A(async () => { await setLevel(l); render(); }) + '>' + LEVEL_NAME[l] + '</button>';
+    return '<header class="panel bar hdr"><h1>Hoops Lab Live</h1><span style="margin-left:auto" class="row">' +
+      '<button class="btn" ' + A(() => { S.teamEdit = { id: our.id, text: rosterText(our), name: our.name, short: our.short, color: our.color, ours: true }; S.view = 'team'; render(); }) + '>' + LEVEL_NAME[S.level] + ' roster (' + our.roster.length + ')</button>' +
       '<button class="btn" ' + A(() => { S.view = 'backup'; render(); }) + '>Backup &amp; restore</button>' +
-      '<button class="btn pri" ' + A(startSetup) + '>New game</button></span></header>' +
+      '<button class="btn pri" ' + A(startSetup) + '>New ' + LEVEL_NAME[S.level] + ' game</button></span></header>' +
+      '<div class="panel bar ctx" style="gap:8px"><span class="lbl">Team</span>' + lvBtn('varsity') + lvBtn('jv') + '<span class="small muted" style="margin-left:12px">Rosters, games, opponents and stats are kept separate for each team</span><span class="small muted" style="margin-left:auto;text-align:right">v' + APP_VERSION + ' · ' + storageText() + '</span></div>' +
       '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:8px">' +
-      (our.roster.length < 5 ? '<div class="listrow" style="border-color:var(--amber)"><div style="flex:1">Add the ' + esc(our.short) + ' roster first (at least 5 players), or try the app with sample teams.</div><button class="btn" ' + A(demoGame) + '>Try a sample game</button></div>' : '') +
-      '<h2 style="margin-top:6px">Games</h2>' + games +
-      '<h2 style="margin-top:10px">Opponents</h2>' + (S.teams.filter(t => !t.ours).map(t => '<div class="listrow"><span class="sw" style="background:' + t.color + '"></span><div style="flex:1;font-weight:700">' + esc(t.name) + ' <span class="small muted">' + t.roster.length + ' players</span></div><button class="btn" ' + A(() => { S.teamEdit = { id: t.id, text: rosterText(t), name: t.name, short: t.short, color: t.color, ours: false }; S.view = 'team'; render(); }) + '>Edit</button></div>').join('') || '<p class="muted">Opponents are added when you set up a game.</p>') +
+      (our.roster.length < 5 ? '<div class="listrow" style="border-color:var(--amber)"><div style="flex:1">Add the ' + LEVEL_NAME[S.level] + ' roster first (at least 5 players), or try the app with sample teams.</div><button class="btn" ' + A(demoGame) + '>Try a sample game</button></div>' : '') +
+      '<h2 style="margin-top:6px">' + LEVEL_NAME[S.level] + ' games · ' + (S.level === 'jv' ? '16-minute halves' : '18-minute halves') + '</h2>' + games +
+      '<h2 style="margin-top:10px">' + LEVEL_NAME[S.level] + ' opponents</h2>' + (levelOpps().map(t => '<div class="listrow"><span class="sw" style="background:' + t.color + '"></span><div style="flex:1;font-weight:700">' + esc(t.name) + ' <span class="small muted">' + t.roster.length + ' players</span></div><button class="btn" ' + A(() => { S.teamEdit = { id: t.id, text: rosterText(t), name: t.name, short: t.short, color: t.color, ours: false }; S.view = 'team'; render(); }) + '>Edit</button></div>').join('') || '<p class="muted">Opponents are added when you set up a game.</p>') +
       '</div>';
   }
   function storageText() { return S.persist === 'granted' ? 'Offline ready · storage protected' : S.persist === 'denied' ? 'Offline ready · add to Home Screen to protect storage' : 'Offline ready'; }
@@ -187,7 +198,7 @@
   /* ---------- team / roster editor ---------- */
   function vTeam() {
     const t = S.teamEdit;
-    return '<header class="panel bar hdr"><h1>' + esc(t.ours ? 'Our roster' : 'Opponent') + '</h1><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + A(saveTeam) + '>Save</button></span></header>' +
+    return '<header class="panel bar hdr"><h1>' + esc(t.ours ? LEVEL_NAME[S.level] + ' roster' : LEVEL_NAME[S.level] + ' opponent') + '</h1><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + A(saveTeam) + '>Save</button></span></header>' +
       '<div class="scroll grid2" style="flex:1">' +
       '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px"><label class="lbl">Team name<input type="text" data-bind="teamEdit.name" value="' + esc(t.name) + '" style="width:100%;margin-top:6px"></label>' +
       '<label class="lbl">Short name (on buttons)<input type="text" data-bind="teamEdit.short" value="' + esc(t.short) + '" maxlength="5" style="width:100%;margin-top:6px"></label>' +
@@ -206,24 +217,25 @@
   function startSetup() {
     const our = ourTeam();
     if (our.roster.length < 5) { toast('Add at least 5 players to the ' + our.short + ' roster first'); return; }
-    const opps = S.teams.filter(t => !t.ours);
-    S.setup = { date: localDate(), home: true, oppId: opps[0] ? opps[0].id : 'new', newName: '', newShort: '', newColor: '#4C9AFF', newText: '', startW: our.roster.slice(0, 5).map(p => p.id), startO: [] };
+    const opps = levelOpps();
+    S.setup = { mode: S.level === 'jv' ? 'film' : 'live', date: localDate(), home: true, oppId: opps[0] ? opps[0].id : 'new', newName: '', newShort: '', newColor: '#4C9AFF', newText: '', startW: our.roster.slice(0, 5).map(p => p.id), startO: [] };
     S.view = 'setup'; render();
   }
   function vSetup() {
-    const s = S.setup, our = ourTeam(), opps = S.teams.filter(t => !t.ours);
+    const s = S.setup, our = ourTeam(), opps = levelOpps();
     const opp = opps.find(t => t.id === s.oppId);
     const oppRoster = opp ? opp.roster : parseRoster('new', s.newText || '', [], n => 'new-' + n);
     if (!opp) s.startO = s.startO.filter(id => oppRoster.find(p => p.id === id));
     const togs = (roster, key, color) => roster.map(p => { const on = s[key].includes(p.id); return '<button class="tog" style="' + (on ? 'border:2px solid ' + color + ';background:' + (key === 'startW' ? '#3D2226' : '#1D3350') : '') + '" ' + A(() => { const a = s[key]; const i = a.indexOf(p.id); if (i >= 0) a.splice(i, 1); else if (a.length < 5) a.push(p.id); render(); }) + '>' + esc(p.num) + '</button>'; }).join('');
     const oppColor = opp ? opp.color : s.newColor;
     const ready = s.startW.length === 5 && s.startO.length === 5;
-    return '<header class="panel bar hdr"><h1>New game</h1><span class="small muted">WIAA rules · two 18-minute halves · 1-and-1 at 7, double bonus at 10</span><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + (ready ? '' : 'disabled ') + A(createGame) + '>Start game</button></span></header>' +
+    return '<header class="panel bar hdr"><h1>New ' + LEVEL_NAME[S.level] + ' game</h1><span class="small muted">WIAA rules · two ' + (LEVEL_SEC[S.level] / 60) + '-minute halves · 1-and-1 at 7, double bonus at 10</span><span style="margin-left:auto" class="row"><button class="btn ghost" ' + A(() => { S.view = 'home'; render(); }) + '>Cancel</button><button class="btn pri" ' + (ready ? '' : 'disabled ') + A(createGame) + '>Start game</button></span></header>' +
       '<div class="scroll grid2" style="flex:1">' +
       '<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:12px">' +
       '<div class="row"><label class="lbl">Date<br><input type="date" data-bind="setup.date" value="' + esc(s.date) + '" style="margin-top:6px"></label><span style="flex:1"></span>' +
       '<button class="btn" style="' + (s.home ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.home = true; render(); }) + '>Home</button><button class="btn" style="' + (!s.home ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.home = false; render(); }) + '>Away</button></div>' +
-      '<div class="lbl">Opponent</div><div class="row">' + opps.map(t => '<button class="btn" style="' + (s.oppId === t.id ? 'border:2px solid ' + t.color : '') + '" ' + A(() => { s.oppId = t.id; s.startO = []; render(); }) + '>' + esc(t.name) + '</button>').join('') +
+      '<div class="row"><span class="lbl">Tracking</span><button class="btn" style="' + (s.mode === 'live' ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.mode = 'live'; render(); }) + '>Live from the bench</button><button class="btn" style="' + (s.mode === 'film' ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => { s.mode = 'film'; render(); }) + '>From game film</button></div>' +
+      '<div class="lbl">' + LEVEL_NAME[S.level] + ' opponent</div><div class="row">' + opps.map(t => '<button class="btn" style="' + (s.oppId === t.id ? 'border:2px solid ' + t.color : '') + '" ' + A(() => { s.oppId = t.id; s.startO = []; render(); }) + '>' + esc(t.name) + '</button>').join('') +
       '<button class="btn" style="' + (s.oppId === 'new' ? 'border:2px solid var(--ink)' : '') + '" ' + A(() => { s.oppId = 'new'; s.startO = []; render(); }) + '>+ New opponent</button></div>' +
       (s.oppId === 'new' ? '<div class="row"><input type="text" placeholder="Opponent name" data-bind="setup.newName" value="' + esc(s.newName) + '" style="flex:1"><input type="text" placeholder="Short" maxlength="5" data-bind="setup.newShort" value="' + esc(s.newShort) + '" style="width:100px"></div>' +
         '<div class="lbl">Their color</div><div class="row">' + OPP_COLORS.map(c => '<button class="swatch' + (s.newColor === c ? ' on' : '') + '" style="background:' + c + '" aria-label="Color ' + c + '" ' + A(() => { s.newColor = c; render(); }) + '></button>').join('') + '</div>' +
@@ -241,14 +253,14 @@
     if (!opp) {
       const id = uid('t');
       const name = s.newName.trim();
-      opp = { id, name, short: (s.newShort.trim() || name.slice(0, 3)).toUpperCase(), color: s.newColor, ours: false, roster: [] };
+      opp = { id, name, short: (s.newShort.trim() || name.slice(0, 3)).toUpperCase(), color: s.newColor, ours: false, level: S.level, roster: [] };
       opp.roster = parseRoster(id, s.newText || '');
       const map = {}; parseRoster('new', s.newText || '', [], n => 'new-' + n).forEach((p, i) => { map[p.id] = opp.roster[i].id; });
       s.startO = s.startO.map(x => map[x] || x);
       await DB.put('teams', opp);
     }
-    const level = our.level || 'varsity';
-    const g = { id: uid('g'), date: s.date, home: s.home, rules: 'WIAA', status: 'live', createdAt: Date.now(), level, season: seasonOf(s.date), mode: 'live', periodSec: LEVEL_SEC[level],
+    const level = S.level;
+    const g = { id: uid('g'), date: s.date, home: s.home, rules: 'WIAA', status: 'live', createdAt: Date.now(), level, season: seasonOf(s.date), mode: s.mode || 'live', periodSec: LEVEL_SEC[level],
       ours: { id: our.id, name: our.name, short: our.short, color: our.color, roster: our.roster.map(p => Object.assign({}, p)) },
       opp: { id: opp.id, name: opp.name, short: opp.short, color: opp.color, roster: opp.roster.map(p => Object.assign({}, p)) },
       starters: { w: s.startW.slice(), o: s.startO.slice() } };
@@ -257,11 +269,13 @@
   async function demoGame() {
     const w = { id: 'whs', name: 'WHS', short: 'WHS', color: '#FF8A8A', ours: true, level: 'varsity', roster: [['3', 'Brooks'], ['11', 'Hale'], ['23', 'Price'], ['32', 'Okafor'], ['44', 'Lindqvist'], ['5', 'Carter'], ['15', 'Reyes'], ['12', 'Novak'], ['20', 'Bauer']].map(([n, nm]) => ({ id: 'whs-' + n, num: n, name: nm })) };
     const o = { id: 'sample-eb', name: 'Eastbrook (sample)', short: 'EBE', color: '#4C9AFF', ours: false, roster: [['1', 'Daniels'], ['4', 'Wells'], ['10', 'Foster'], ['21', 'Mills'], ['33', 'Kowalski'], ['2', 'Grant'], ['14', 'Harmon']].map(([n, nm]) => ({ id: 'sample-eb-' + n, num: n, name: nm })) };
+    const L = S.level; if (L === 'jv') { w.id = 'whs-jv'; w.name = 'WHS JV'; w.level = 'jv'; w.roster.forEach(p => { p.id = 'jv-' + p.id; }); o.id += '-jv'; o.roster.forEach(p => { p.id = 'jv-' + p.id; }); }
+    o.level = L;
     const ourNow = ourTeam();
     if (ourNow.roster.length < 5) await DB.put('teams', w);
     await DB.put('teams', o); await loadAll();
     const our = ourTeam();
-    const g = { id: uid('g'), date: localDate(), home: true, rules: 'WIAA', status: 'live', createdAt: Date.now(), sample: true, level: 'varsity', season: seasonOf(localDate()), mode: 'live', periodSec: LEVEL_SEC.varsity,
+    const g = { id: uid('g'), date: localDate(), home: true, rules: 'WIAA', status: 'live', createdAt: Date.now(), sample: true, level: S.level, season: seasonOf(localDate()), mode: 'live', periodSec: LEVEL_SEC[S.level],
       ours: { id: our.id, name: our.name, short: our.short, color: our.color, roster: our.roster.map(p => Object.assign({}, p)) },
       opp: { id: o.id, name: o.name, short: o.short, color: o.color, roster: o.roster.map(p => Object.assign({}, p)) },
       starters: { w: our.roster.slice(0, 5).map(p => p.id), o: o.roster.slice(0, 5).map(p => p.id) } };
@@ -474,7 +488,7 @@
     const hdr = '<header class="panel bar hdr">' +
       '<span class="sw" style="background:' + col('w') + '"></span><div style="line-height:1.15"><div class="lbl">' + esc(g.ours.short) + '</div><div class="small muted">' + d.tos.w[0] + ' full · ' + d.tos.w[1] + ' 30s</div></div><span class="score">' + d.score.w + '</span>' +
       '<span class="muted">–</span><span class="score">' + d.score.o + '</span><div style="line-height:1.15"><div class="lbl">' + esc(g.opp.short) + '</div><div class="small muted">' + d.tos.o[0] + ' full · ' + d.tos.o[1] + ' 30s</div></div><span class="sw" style="background:' + col('o') + '"></span>' +
-      '<span class="sep"></span><div style="line-height:1.2"><div class="num" style="font-size:20px">' + (d.final ? 'Final' : (d.half === 1 ? '1st' : '2nd') + ' half') + '</div><div class="small muted">last time ' + E.fmtClock(d.lastClock) + '</div></div>' +
+      '<span class="sep"></span><div style="line-height:1.2"><div class="num" style="font-size:20px">' + (d.final ? 'Final' : (d.half === 1 ? '1st' : '2nd') + ' half') + (lvl(g) === 'jv' ? ' <span style="font-size:13px;padding:1px 6px;border-radius:6px;background:var(--amber);color:#0E141B;font-family:inherit;font-weight:900">JV</span>' : '') + '</div><div class="small muted">last time ' + E.fmtClock(d.lastClock) + '</div></div>' +
       '<span class="sep"></span><div style="font-size:12px;line-height:1.5">Team fouls ' + esc(g.ours.short) + ' ' + tf.w + ' · ' + esc(g.opp.short) + ' ' + tf.o + '<br><span style="color:var(--amber);font-weight:700">' + esc(bonusText) + '</span></div>' +
       '<span class="row" style="margin-left:auto;gap:6px;flex-wrap:nowrap">' +
       '<button class="btn sm" style="border:none;background:' + col(d.poss) + ';color:#0E141B;font-weight:900" ' + A(() => confirmBox('Change possession to ' + tn(E.other(d.poss)) + '?', () => add({ k: 'flip' }))) + '>' + esc(tn(d.poss)) + ' BALL ⇄</button>' +
@@ -730,6 +744,7 @@
   async function boot() {
     try { await DB.open(); } catch (e) { $('#app').innerHTML = '<p style="padding:20px">This browser is blocking local storage, so games can\'t be saved. Open Hoops Lab from the Home Screen icon in Safari.</p>'; return; }
     S.persist = await DB.persist();
+    const lv = await DB.get('meta', 'level'); if (lv && LEVEL_NAME[lv.value]) S.level = lv.value;
     await loadAll();
     const last = await DB.get('meta', 'lastGame');
     const lg = last && S.games.find(g => g.id === last.value && g.status !== 'final');
