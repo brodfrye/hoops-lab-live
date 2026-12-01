@@ -94,9 +94,10 @@
         const chaosEv = p.defl + p.stl + p.chg + p.blk + p.ob.fpu + p.lb;
         const gmsc = p.pts + 0.4 * p.fgm - 0.7 * p.fga - 0.4 * (p.fta - p.ftm) + 0.7 * p.oreb + 0.3 * (p.reb - p.oreb) + p.stl + 0.7 * p.ast + 0.7 * p.blk - 0.4 * p.pf - p.to;
         return {
-          id: p.id, num: p.num, name: p.name, min: minutes(d, p), pts: p.pts, reb: p.reb, ast: p.ast, to: p.to, stl: p.stl, blk: p.blk, pf: p.pf,
+          id: p.id, num: p.num, name: p.name, min: minutes(d, p), pts: p.pts, reb: p.reb, oreb: p.oreb, defl: p.defl, chg: p.chg, lb: p.lb, fpu: p.ob.fpu, ast: p.ast, to: p.to, stl: p.stl, blk: p.blk, pf: p.pf,
           fgm: p.fgm, fga: p.fga, tpm: p.tpm, tpa: p.tpa, ftm: p.ftm, fta: p.fta, ftast: p.ftast, pm: p.pm,
-          onPossO: onO.length, onPossD: onD.length,
+          onPossO: onO.length, onPossD: onD.length, offPossO: offO.length, offPossD: offD.length,
+          onPtsO: sum(onO, x => x.pts), onPtsD: sum(onD, x => x.pts), offPtsO: sum(offO, x => x.pts), offPtsD: sum(offD, x => x.pts),
           onOrtg: onO.length >= MIN.possOn ? r100(onO) : null, onDrtg: onD.length >= MIN.possOn ? r100(onD) : null, onNet, offNet,
           onOff: onNet != null && offNet != null ? onNet - offNet : null,
           usg: onO.length >= MIN.possOn ? 100 * used / onO.length : null,
@@ -178,6 +179,63 @@
     return { elapsed: el, gameSec, pace, avgPoss, teams: { w: W, o: O }, shots: { w: shotProfile(d, 'w'), o: shotProfile(d, 'o') }, players: { w: pw, o: po }, lineups: lineups(d, 'w'), apm: ap, MIN };
   }
 
-  const api = { report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
+  /* ---------- season: every saved game of one team (Varsity or JV) in one season ----------
+     The games are pooled into one combined record and the same formulas are run on the pooled counts
+     (e.g. season ORtg = all points / all possessions, not an average of game ratings). */
+  function addInto(q, p) {
+    Object.keys(p).forEach(k => {
+      const v = p[k];
+      if (typeof v === 'number' && !['since'].includes(k)) q[k] = (q[k] || 0) + v;
+      else if (v && typeof v === 'object' && !Array.isArray(v)) { q[k] = q[k] || {}; Object.keys(v).forEach(j => { q[k][j] = (q[k][j] || 0) + (v[j] || 0); }); }
+    });
+  }
+  function season(list) { // list: [{ game, d }] for ONE level, already filtered by season
+    if (!list.length) return null;
+    const R = list[0].d.rules;
+    const m = { rules: R, score: { w: 0, o: 0 }, players: {}, possList: [], shots: [], toList: [], teamReb: { w: { o: 0, d: 0 }, o: { o: 0, d: 0 } }, rebs: [], final: true, half: R.periods, lastClock: 0, on: { w: [], o: [] }, cur: { pt: 0, rev: 0 }, poss: null };
+    const gp = {}, playerLog = {}, gameLog = [];
+    let possSum = 0, elSum = 0;
+    const rosterW = {}, rosterO = {};
+    list.forEach(({ game, d }) => {
+      m.score.w += d.score.w; m.score.o += d.score.o;
+      game.ours.roster.forEach(r => { rosterW[r.id] = r; }); game.opp.roster.forEach(r => { rosterO[r.id] = r; });
+      const rep = report(d, game);
+      const byId = {}; rep.players.w.concat(rep.players.o).forEach(p => { byId[p.id] = p; });
+      Object.values(d.players).forEach(p => {
+        const mins = (p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0);
+        const onCourt = d.possList.some(x => (x.onW || []).includes(p.id) || (x.onO || []).includes(p.id));
+        const played = mins > 0 || onCourt || p.fga || p.fta || p.reb || p.pf || p.to || p.ast;
+        if (!played) return;
+        const q = m.players[p.id] || (m.players[p.id] = { id: p.id, t: p.t, num: p.num, name: p.name, recent: [] });
+        const c = Object.assign({}, p, { secs: mins, since: null }); delete c.recent; delete c.id; delete c.t; delete c.num; delete c.name;
+        addInto(q, c); q.num = p.num; q.name = p.name;
+        gp[p.id] = (gp[p.id] || 0) + 1;
+        const r = byId[p.id];
+        (playerLog[p.id] = playerLog[p.id] || []).push({ gameId: game.id, date: game.date, opp: game.opp.short, home: game.home, min: mins / 60, pts: p.pts, fgm: p.fgm, fga: p.fga, tpm: p.tpm, tpa: p.tpa, ftm: p.ftm, fta: p.fta, reb: p.reb, ast: p.ast, stl: p.stl, blk: p.blk, to: p.to, pf: p.pf, pm: p.pm, gmsc: r ? r.gmsc : null, prf: r ? r.prf : null });
+      });
+      d.possList.forEach(x => m.possList.push(Object.assign({ gameId: game.id }, x)));
+      d.shots.forEach(s => m.shots.push(Object.assign({ gameId: game.id }, s)));
+      d.toList.forEach(x => m.toList.push(x));
+      ['w', 'o'].forEach(t => { m.teamReb[t].o += d.teamReb[t].o; m.teamReb[t].d += d.teamReb[t].d; });
+      possSum += rep.avgPoss; elSum += rep.elapsed;
+      const T = rep.teams.w;
+      gameLog.push({ gameId: game.id, date: game.date, opp: game.opp.name, oppShort: game.opp.short, home: game.home, final: !!d.final, w: d.score.w, o: d.score.o,
+        result: d.final ? (d.score.w > d.score.o ? 'W' : d.score.w < d.score.o ? 'L' : 'T') : 'in progress', poss: T.poss, ortg: T.ortg, drtg: T.drtg, efg: T.efg, tovPct: T.tovPct, orbPct: T.orbPct, ftr: T.ftr, mode: game.mode });
+    });
+    const pseudo = { ours: Object.assign({}, list[0].game.ours, { roster: Object.values(rosterW) }), opp: { id: 'opponents', name: 'Opponents', short: 'OPP', color: '#4C9AFF', roster: Object.values(rosterO) } };
+    const rep = report(m, pseudo);
+    const gameSec = R.periods * R.periodSec;
+    rep.pace = elSum >= MIN.paceSec ? possSum * gameSec / elSum : null;
+    rep.players.w.forEach(p => { p.gp = gp[p.id] || 0; p.log = (playerLog[p.id] || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || '')); });
+    const finals = gameLog.filter(g => g.final);
+    return Object.assign(rep, {
+      merged: m, games: gameLog.sort((a, b) => (a.date || '').localeCompare(b.date || '')), nGames: list.length,
+      record: { w: finals.filter(g => g.result === 'W').length, l: finals.filter(g => g.result === 'L').length, t: finals.filter(g => g.result === 'T').length, inProgress: gameLog.length - finals.length },
+      schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) },
+      touches: { ptW: E.touchSplits(m, 'pt', null, 'w'), ptO: E.touchSplits(m, 'pt', null, 'o'), revW: E.touchSplits(m, 'rev', null, 'w'), revO: E.touchSplits(m, 'rev', null, 'o') }
+    });
+  }
+
+  const api = { season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
   if (typeof module !== 'undefined') module.exports = api; else root.HLA = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -133,6 +133,7 @@
     else if (S.view === 'team') app.innerHTML = vTeam();
     else if (S.view === 'setup') app.innerHTML = vSetup();
     else if (S.view === 'backup') app.innerHTML = vBackup();
+    else if (S.view === 'season') app.innerHTML = vSeason();
     else if (S.view === 'live') { app.innerHTML = vLive() + vKeypad(); const cb = $('#courtbtn'); if (cb) cb.addEventListener('click', tapCourt); }
     document.querySelectorAll('[data-time]').forEach(inp => inp.addEventListener('input', () => { S.pend[inp.dataset.time] = inp.value; }));
     document.querySelectorAll('[data-bind]').forEach(inp => inp.addEventListener('input', () => { const [obj, key] = inp.dataset.bind.split('.'); S[obj][key] = inp.value; }));
@@ -159,7 +160,7 @@
       '<button class="btn" ' + A(() => { S.teamEdit = { id: our.id, text: rosterText(our), name: our.name, short: our.short, color: our.color, ours: true }; S.view = 'team'; render(); }) + '>' + LEVEL_NAME[S.level] + ' roster (' + our.roster.length + ')</button>' +
       '<button class="btn" ' + A(() => { S.view = 'backup'; render(); }) + '>Backup &amp; restore</button>' +
       '<button class="btn pri" ' + A(startSetup) + '>New ' + LEVEL_NAME[S.level] + ' game</button></span></header>' +
-      '<div class="panel bar ctx" style="gap:8px"><span class="lbl">Team</span>' + lvBtn('varsity') + lvBtn('jv') + '<span class="small muted" style="margin-left:12px">Rosters, games, opponents and stats are kept separate for each team</span><span class="small muted" style="margin-left:auto;text-align:right">v' + APP_VERSION + ' · ' + storageText() + '</span></div>' +
+      '<div class="panel bar ctx" style="gap:8px"><span class="lbl">Team</span>' + lvBtn('varsity') + lvBtn('jv') + '<button class="btn sm pri" style="margin-left:10px;min-width:150px" ' + A(() => openSeason()) + '>' + LEVEL_NAME[S.level] + ' season stats</button><span class="small muted" style="margin-left:12px">Rosters, games, opponents and stats are kept separate for each team</span><span class="small muted" style="margin-left:auto;text-align:right">v' + APP_VERSION + ' · ' + storageText() + '</span></div>' +
       '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:8px">' +
       (our.roster.length < 5 ? '<div class="listrow" style="border-color:var(--amber)"><div style="flex:1">Add the ' + LEVEL_NAME[S.level] + ' roster first (at least 5 players), or try the app with sample teams.</div><button class="btn" ' + A(demoGame) + '>Try a sample game</button></div>' : '') +
       '<h2 style="margin-top:6px">' + LEVEL_NAME[S.level] + ' games · ' + (S.level === 'jv' ? '16-minute halves' : '18-minute halves') + '</h2>' + games +
@@ -280,6 +281,74 @@
       opp: { id: o.id, name: o.name, short: o.short, color: o.color, roster: o.roster.map(p => Object.assign({}, p)) },
       starters: { w: our.roster.slice(0, 5).map(p => p.id), o: o.roster.slice(0, 5).map(p => p.id) } };
     await DB.put('games', g); await loadAll(); openGame(g.id);
+  }
+
+  /* ---------- season stats: every saved game of the selected team (Varsity or JV) in one season ---------- */
+  const fmt = { p: v => (v == null ? '—' : (v * 100).toFixed(1)), n1: v => (v == null ? '—' : v.toFixed(1)), n2: v => (v == null ? '—' : v.toFixed(2)), sg: v => (v == null ? '—' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10)), r: (a, b) => (b ? (100 * a / b).toFixed(1) : '—') };
+  function seasonsFor(level) { return Array.from(new Set(S.games.filter(g => lvl(g) === level && !g.sample).map(g => g.season))).sort().reverse(); }
+  async function openSeason(season) {
+    const list = seasonsFor(S.level);
+    season = season || (S.seasonSel && list.includes(S.seasonSel) ? S.seasonSel : list[0]);
+    S.view = 'season'; S.seasonSel = season; S.seasonTab = S.seasonTab || 'pergame'; S.seasonPlayer = null; S.seasonData = null;
+    render();
+    if (!season) return;
+    const games = S.games.filter(g => lvl(g) === S.level && g.season === season && !g.sample);
+    const pairs = [];
+    for (const g of games) { const evs = await DB.eventsFor(g.id); pairs.push({ game: g, d: E.replay(g, evs) }); }
+    S.seasonData = window.HLA.season(pairs); render();
+  }
+  function seasonCols(tab, r) {
+    const pg = (k) => p => (p.gp ? p[k] / p.gp : null);
+    const c = (h, f, show) => ({ h, f, show: show || (v => (v == null ? '—' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(1)) : v)) });
+    const pct = (h, f) => c(h, f, fmt.p);
+    const base = [c('GP', p => p.gp), c('MIN', pg('min'))];
+    if (tab === 'pergame') return base.concat([c('PTS', pg('pts')), c('REB', pg('reb')), c('OREB', pg('oreb')), c('AST', pg('ast')), c('SCR AST', pg('sast')), c('FT AST', pg('ftast')), c('STL', pg('stl')), c('BLK', pg('blk')), c('TO', pg('to')), c('PF', pg('pf')), c('DEFL', p => (p.gp ? (p.defl + p.stl) / p.gp : null)), c('PRF', pg('prf')), c('+/-', p => p.pm, fmt.sg)]);
+    if (tab === 'totals') return [c('GP', p => p.gp), c('MIN', p => p.min), c('PTS', p => p.pts), c('FG', p => p.fgm + '-' + p.fga), c('3PT', p => p.tpm + '-' + p.tpa), c('FT', p => p.ftm + '-' + p.fta), c('REB', p => p.reb), c('AST', p => p.ast), c('SCR AST', p => p.sast), c('FT AST', p => p.ftast), c('STL', p => p.stl), c('BLK', p => p.blk), c('TO', p => p.to), c('PF', p => p.pf), c('CHG', p => p.chg), c('+/-', p => p.pm, fmt.sg), c('PRF', p => p.prf)];
+    if (tab === 'shooting') return base.concat([c('FG', p => p.fgm + '-' + p.fga), pct('FG%', p => (p.fga ? p.fgm / p.fga : null)), c('3PT', p => p.tpm + '-' + p.tpa), pct('3P%', p => (p.tpa ? p.tpm / p.tpa : null)), c('FT', p => p.ftm + '-' + p.fta), pct('FT%', p => (p.fta ? p.ftm / p.fta : null)), pct('eFG%', p => p.efg), pct('TS%', p => p.ts), pct('3PA rate', p => (p.fga ? p.tpa / p.fga : null)), c('FT rate', p => (p.fga ? p.fta / p.fga : null), fmt.n2), c('PPU', p => p.ppu, fmt.n2)]);
+    if (tab === 'advanced') return base.concat([c('USG%', p => p.usg, fmt.n1), c('TS%', p => p.ts, fmt.p), c('AST%', p => p.astPct, fmt.n1), c('TOV%', p => p.tovPct, fmt.n1), c('ORB%', p => p.orbPct, fmt.n1), c('DRB%', p => p.drbPct, fmt.n1), c('On ORtg', p => p.onOrtg, fmt.n1), c('On DRtg', p => p.onDrtg, fmt.n1), c('On-Off', p => p.onOff, fmt.sg), c('APM', p => (r.apm ? p.apm : null), fmt.sg), c('Chaos /100', p => p.chaosRate, fmt.n1), c('GmSc /G', p => (p.gp ? p.log.reduce((a, x) => a + (x.gmsc || 0), 0) / p.gp : null), fmt.n1)]);
+    return [];
+  }
+  function vSeason() {
+    const r = S.seasonData, seasons = seasonsFor(S.level), our = ourTeam();
+    const head = '<header class="panel bar hdr"><h1>' + LEVEL_NAME[S.level] + ' season</h1><span class="row" style="gap:6px">' + seasons.map(se => '<button class="btn sm" style="' + (se === S.seasonSel ? 'border:2px solid var(--ours)' : '') + '" ' + A(() => openSeason(se)) + '>' + esc(se) + '</button>').join('') + '</span>' +
+      '<span style="margin-left:auto" class="row">' + (r ? '<button class="btn" ' + A(() => window.HLPDF.share(null, null, 'season', { r, level: S.level, season: S.seasonSel, team: our })) + '>Season PDF</button>' : '') + '<button class="btn pri" ' + A(() => { S.view = 'home'; render(); }) + '>Done</button></span></header>';
+    if (!S.seasonSel) return head + '<div class="scroll" style="flex:1"><p class="muted">No ' + LEVEL_NAME[S.level] + ' games saved yet. Season stats build automatically from every saved game (sample games are left out).</p></div>';
+    if (!r) return head + '<div class="scroll" style="flex:1"><p class="muted">Adding up ' + LEVEL_NAME[S.level] + ' games…</p></div>';
+    if (S.seasonPlayer) return head + vSeasonPlayer(r);
+    const T = r.teams.w, O = r.teams.o, G = r.nGames;
+    const tile = (lab, v, sub) => '<div class="sntile" style="min-width:0"><div class="lbl">' + esc(lab) + '</div><div style="font-family:var(--num);font-size:26px;font-weight:800">' + v + '</div>' + (sub ? '<div class="small muted">' + sub + '</div>' : '') + '</div>';
+    const rec = r.record.w + '–' + r.record.l + (r.record.t ? '–' + r.record.t : '');
+    const tiles = '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px">' +
+      tile('Record', rec, G + ' game' + (G > 1 ? 's' : '') + (r.record.inProgress ? ' · ' + r.record.inProgress + ' not ended' : '')) +
+      tile('Points per game', (T.pts / G).toFixed(1) + ' <span class="muted" style="font-size:16px">/ ' + (O.pts / G).toFixed(1) + '</span>', 'us / opponents') +
+      tile('Off / Def rating', fmt.n1(T.ortg) + ' <span class="muted" style="font-size:16px">/ ' + fmt.n1(T.drtg) + '</span>', 'net ' + fmt.sg(T.net) + ' per 100 poss') +
+      tile('Pace', fmt.n1(r.pace), 'possessions per game') +
+      tile('eFG%', fmt.p(T.efg) + ' <span class="muted" style="font-size:16px">/ ' + fmt.p(O.efg) + '</span>', 'TOV% ' + fmt.p(T.tovPct) + ' / ' + fmt.p(O.tovPct)) +
+      tile('Chaos Rate', fmt.n1(T.chaosRate), 'ORB% ' + fmt.p(T.orbPct) + ' / ' + fmt.p(O.orbPct)) + '</div>';
+    const tabs = [['pergame', 'Per game'], ['totals', 'Totals'], ['shooting', 'Shooting'], ['advanced', 'Advanced'], ['games', 'Game log']];
+    const tabBar = '<div class="row" style="gap:6px">' + tabs.map(([k, l]) => '<button class="btn sm" style="' + (S.seasonTab === k ? 'border:2px solid var(--ours);background:#3D2226' : '') + '" ' + A(() => { S.seasonTab = k; S.seasonSort = null; render(); }) + '>' + l + '</button>').join('') + '<span class="small muted" style="margin-left:auto">Tap a player for his game-by-game log · tap a column to sort</span></div>';
+    let table;
+    if (S.seasonTab === 'games') {
+      table = '<table class="box"><thead><tr><th>Date</th><th>Opponent</th><th></th><th>Result</th><th>Score</th><th>Poss</th><th>ORtg</th><th>DRtg</th><th>eFG%</th><th>TOV%</th><th>ORB%</th><th>FT rate</th><th></th></tr></thead><tbody>' +
+        r.games.map(gm => '<tr><td>' + esc(gm.date) + '</td><td>' + esc(gm.opp) + '</td><td>' + (gm.home ? 'H' : 'A') + '</td><td style="font-weight:800;color:' + (gm.result === 'W' ? '#3DD6A0' : gm.result === 'L' ? '#FF7A7A' : 'var(--amber)') + '">' + gm.result + '</td><td>' + gm.w + '–' + gm.o + '</td><td>' + gm.poss + '</td><td>' + fmt.n1(gm.ortg) + '</td><td>' + fmt.n1(gm.drtg) + '</td><td>' + fmt.p(gm.efg) + '</td><td>' + fmt.p(gm.tovPct) + '</td><td>' + fmt.p(gm.orbPct) + '</td><td>' + fmt.n2(gm.ftr) + '</td><td><button class="btn sm" ' + A(() => openGame(gm.gameId)) + '>Open</button></td></tr>').join('') + '</tbody></table>';
+    } else {
+      const cols = seasonCols(S.seasonTab, r);
+      let rows = r.players.w.filter(p => p.gp).slice();
+      if (S.seasonSort != null) { const f = cols[S.seasonSort].f; const num = v => (v == null ? -1e9 : typeof v === 'number' ? v : parseFloat(v) || 0); rows.sort((a, b) => num(f(b)) - num(f(a))); }
+      table = '<table class="box"><thead><tr><th>#</th><th>Player</th>' + cols.map((c, i) => '<th ' + A(() => { S.seasonSort = i; render(); }) + ' style="cursor:pointer;' + (S.seasonSort === i ? 'color:var(--ours)' : '') + '">' + c.h + (S.seasonSort === i ? ' ▼' : '') + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map(p => '<tr ' + A(() => { S.seasonPlayer = p.id; render(); }) + ' style="cursor:pointer"><td>' + esc(p.num) + '</td><td style="font-weight:700">' + esc(p.name || '') + '</td>' + cols.map(c => '<td>' + c.show(c.f(p)) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    }
+    const note = S.seasonTab === 'advanced' ? '<p class="small muted" style="margin:4px 0 0">— = not enough data yet (same minimums as the game report). APM ' + (r.apm ? 'uses ' + r.apm.poss + ' possessions across the season' : 'appears once the season has 100+ possessions') + '. Every number is recalculated from the saved games, so edits to any game show up here.</p>' : '';
+    return head + '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:10px">' + tiles + tabBar + table + note + '</div>';
+  }
+  function vSeasonPlayer(r) {
+    const p = r.players.w.find(x => x.id === S.seasonPlayer); if (!p) { S.seasonPlayer = null; return ''; }
+    const g = p.gp || 1, kv = (lab, v) => '<div class="sntile"><div class="lbl">' + lab + '</div><div style="font-family:var(--num);font-size:24px;font-weight:800">' + v + '</div></div>';
+    const line = '<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:8px">' + kv('Games', p.gp) + kv('Min / game', (p.min / g).toFixed(1)) + kv('Pts / game', (p.pts / g).toFixed(1)) + kv('Reb / game', (p.reb / g).toFixed(1)) + kv('Ast / game', (p.ast / g).toFixed(1)) + kv('TS%', fmt.p(p.ts)) + kv('Usage', fmt.n1(p.usg)) + kv('PRF / game', (p.prf / g).toFixed(1)) +
+      kv('FG', p.fgm + '-' + p.fga) + kv('3PT', p.tpm + '-' + p.tpa) + kv('FT', p.ftm + '-' + p.fta) + kv('+/-', fmt.sg(p.pm)) + kv('On-Off', fmt.sg(p.onOff)) + kv('APM', r.apm ? fmt.sg(p.apm) : '—') + kv('Chaos /100', fmt.n1(p.chaosRate)) + kv('Screen ast', p.sast) + '</div>';
+    const log = '<table class="box"><thead><tr><th>Date</th><th>Opp</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th><th>+/-</th><th>PRF</th><th>GmSc</th></tr></thead><tbody>' +
+      p.log.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + (x.home ? 'vs ' : '@ ') + esc(x.opp) + '</td><td>' + x.min.toFixed(0) + '</td><td>' + x.pts + '</td><td>' + x.fgm + '-' + x.fga + '</td><td>' + x.tpm + '-' + x.tpa + '</td><td>' + x.ftm + '-' + x.fta + '</td><td>' + x.reb + '</td><td>' + x.ast + '</td><td>' + x.stl + '</td><td>' + x.blk + '</td><td>' + x.to + '</td><td>' + x.pf + '</td><td>' + fmt.sg(x.pm) + '</td><td>' + (x.prf == null ? '—' : x.prf) + '</td><td>' + (x.gmsc == null ? '—' : x.gmsc.toFixed(1)) + '</td></tr>').join('') + '</tbody></table>';
+    return '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:10px"><div class="row"><h1 style="margin:0">#' + esc(p.num) + ' ' + esc(p.name || '') + '</h1><span class="muted">' + LEVEL_NAME[S.level] + ' · ' + esc(S.seasonSel) + '</span><button class="btn" style="margin-left:auto" ' + A(() => { S.seasonPlayer = null; render(); }) + '>← All players</button></div>' + line + '<h2 style="margin:6px 0 0">Game by game</h2>' + log + '</div>';
   }
 
   /* ---------- backup ---------- */

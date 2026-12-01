@@ -162,7 +162,7 @@
         const q = P(ev.pid); if (!q) break;
         q[ev.k].n++; q[ev.k][ev.r]++; if (ev.r === 'fpu') q.ob.good++;
         d.evals.push({ kind: ev.k, pid: ev.pid, r: ev.r, ourD: d.ourD, half: d.half });
-        const lab = (ev.k === 'ob' ? OB_RESULTS : CO_RESULTS).find(x => x[1] === ev.r)[0];
+        const lab = ((ev.k === 'ob' ? OB_RESULTS : CO_RESULTS).find(x => x[1] === ev.r) || [String(ev.r)])[0];
         say(tag(q) + ' · ' + (ev.k === 'ob' ? 'on-ball ' : 'closeout ') + lab.toLowerCase() + ' · ' + d.ourD);
         break;
       }
