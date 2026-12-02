@@ -15,6 +15,14 @@
     return String(Math.round(((p.secs || 0) + live) / 60));
   }
 
+
+  /* defense by scheme for PDFs: one row per scheme used */
+  function defPdfRows(d) {
+    const rows = (window.HLA.defSchemes(d) || []).filter(r => r.poss || r.fga || r.to);
+    const pc = v => (v == null ? '—' : (100 * v).toFixed(0) + '%'), f2 = v => (v == null ? '—' : v.toFixed(2));
+    return { rows, head: [['Our defense (a press becomes the next defense once broken)', 'Poss', 'Pts', 'PPP', 'Opp FG', 'FG%', '2PT', '3PT', 'eFG%', 'OREB (ORB%)', '2nd-ch pts', 'TO forced (per poss)', 'Fouls (shooting)', 'Opp FT', 'Press broken']],
+      body: rows.map(r => [r.scheme + (r.press ? ' > ' + r.fallback : ''), r.poss, r.pts, f2(r.ppp), r.fgm + '-' + r.fga, pc(r.fgPct), r.twoM + '-' + r.twoA, r.tpm + '-' + r.tpa, pc(r.efg), r.oreb + ' (' + pc(r.orbPct) + ')', r.sc, r.to + ' (' + pc(r.toPct) + ')', r.pf + ' (' + r.spf + ')', r.ftm + '-' + r.fta, r.press ? r.broken + '/' + r.faced : '—']) };
+  }
   function build(game, d, kind) {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'pt', format: 'letter' });
@@ -78,13 +86,13 @@
     const halfW = (W - 2 * M - 12) / 2;
     ensure(110);
     const y0 = y;
-    h2('Our defense · points allowed per possession');
-    doc.autoTable({ startY: y, margin: { left: M, right: W - M - halfW }, theme: 'grid', styles: { fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: cw, textColor: INK },
-      head: [['Our D', 'Poss', 'Pts', 'PPP']],
-      body: E.OUR_D.map(v => { const l = pl.filter(x => x.team === 'o' && x.ourD === v); return [v, l.length, l.reduce((a, x) => a + x.pts, 0), ppp(l)]; }) });
-    const yA = doc.lastAutoTable.finalY;
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('Our offense vs their defense', M + halfW + 12, y0 + 8);
-    doc.autoTable({ startY: y, margin: { left: M + halfW + 12, right: M }, theme: 'grid', styles: { fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: co, textColor: INK },
+    h2('Defense by scheme · each stat counts for the defense we were in when it happened');
+    const dp = defPdfRows(d);
+    if (dp.rows.length) { doc.autoTable({ startY: y, margin: { left: M, right: M }, theme: 'grid', styles: { fontSize: 6.8, cellPadding: 1.8, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, headStyles: { fillColor: cw, textColor: INK, fontSize: 6.3 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } }, head: dp.head, body: dp.body }); y = doc.lastAutoTable.finalY + 8; }
+    else y += 4;
+    const yA = y; const y0b = y;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text('Our offense vs their defense', M, y0b + 8); y += 13;
+    doc.autoTable({ startY: y, margin: { left: M, right: W - M - halfW }, theme: 'grid', styles: { fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: co, textColor: INK },
       head: [['Their D', 'Poss', 'Pts', 'PPP']],
       body: E.THEIR_D.map(v => { const l = pl.filter(x => x.team === 'w' && x.theirD === v); return [v, l.length, l.reduce((a, x) => a + x.pts, 0), ppp(l)]; }) });
     y = Math.max(yA, doc.lastAutoTable.finalY) + 8;
@@ -100,9 +108,10 @@
     };
     const split = key => { const a = E.touchSplits(d, key, null, 'w'), b = E.touchSplits(d, key, null, 'o'); return a.map((x, i) => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—', b[i].n, b[i].n ? b[i].ppp.toFixed(2) : '—']); };
     const th = [game.ours.short + ' poss', 'PPP', game.opp.short + ' poss', 'PPP'];
-    const ya = mini(M, 'Paint touches (' + game.opp.short + ' = our defense)', ['Touches'].concat(th), split('pt'), [236, 239, 243]);
-    const yb = mini(M + thirdW + 12, 'Ball reversals (' + game.opp.short + ' = our defense)', ['Reversals'].concat(th), split('rev'), [236, 239, 243]);
-    const yc = mini(M + 2 * (thirdW + 12), 'How points are scored', ['', game.ours.short, game.opp.short],
+    const anyTouch = d.possList.some(x => x.pt || x.rev) || d.cur.pt || d.cur.rev;
+    const ya = !anyTouch ? y1 : mini(M, 'Paint touches (' + game.opp.short + ' = our defense)', ['Touches'].concat(th), split('pt'), [236, 239, 243]);
+    const yb = !anyTouch ? y1 : mini(M + thirdW + 12, 'Ball reversals (' + game.opp.short + ' = our defense)', ['Reversals'].concat(th), split('rev'), [236, 239, 243]);
+    const yc = mini(anyTouch ? M + 2 * (thirdW + 12) : M, 'How points are scored', ['', game.ours.short, game.opp.short],
       [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
         .concat(E.PLAY_TYPES.map(pt => [pt + ' pts (FG)', tw.playPts[pt] + ' (' + tw.playAtt[pt].join('/') + ')', to.playPts[pt] + ' (' + to.playAtt[pt].join('/') + ')']))
         .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss], ['After own timeout', tw.atoN ? tw.atoPts + ' pts / ' + tw.atoN + ' poss' : '—', to.atoN ? to.atoPts + ' pts / ' + to.atoN + ' poss' : '—']]), [236, 239, 243]);
@@ -116,12 +125,12 @@
       p.co.n ? p.co.good + '/' + p.co.n : '', p.co.bl || '', p.co.br || '', p.co.open || '',
       p.defl + p.stl, p.stl, p.lb, p.chg, p.blk, p.boxmiss
     ]);
-    h2(game.ours.short + ' defensive evaluations');
+    if (evalRows.length) h2(game.ours.short + ' defensive evaluations');
     if (evalRows.length) table({
       head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Defl', 'Stl', 'Loose ball', 'Chg', 'Blk', 'Missed box-out']],
       body: evalRows, headStyles: { fillColor: cw, textColor: INK, fontStyle: 'bold' }
     });
-    else { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('No defensive evaluations logged.', M, y + 6); y += 14; }
+    else if (false) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('No defensive evaluations logged.', M, y + 6); y += 14; }
 
     // watch list
     const watch = [];
@@ -298,6 +307,8 @@
       columnStyles: { 0: { halign: 'center', fontStyle: 'bold', fillColor: [255, 236, 236] } } });
     y = doc.lastAutoTable.finalY + 10;
 
+    { const dp = defPdfRows(d); if (dp.rows.length) { h2('Defense by scheme', 'a broken press counts for the press until the break, then for the half-court defense'); table({ head: dp.head, body: dp.body, styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } } }); y = doc.lastAutoTable.finalY + 10; } }
+
     // 3. Shot profile
     h2('3. Shot profile', 'share of field-goal attempts, FG% and points per shot (PPS) by location, creation, defense and play type');
     const sp = (t, key) => r.shots[t][key];
@@ -466,12 +477,13 @@
     // team play: schemes, touches, shot profile, lineups
     doc.addPage(); y = M;
     const half = (W - 2 * M - 12) / 2;
-    h2('Defense and offense by scheme', 'points per possession');
+    h2('Defense and offense by scheme', 'each stat counts for the defense we were in when it happened');
     let ys = y;
-    const a1 = table({ head: [['Our defense', 'Opp poss', 'Pts / poss allowed']], body: r.schemes.ourD.map(x => [x.v, x.n, x.n ? n2(x.ppp) : '—']), headStyles: { fillColor: cw } }, M, half);
-    y = ys;
-    const a2 = table({ head: [['Their defense', 'Our poss', 'Pts / poss scored']], body: r.schemes.theirD.map(x => [x.v, x.n, x.n ? n2(x.ppp) : '—']) }, M + half + 12, half);
-    y = Math.max(a1, a2) + 10;
+    const dps = defPdfRows(r.merged);
+    const a1 = dps.rows.length ? table({ head: dps.head, body: dps.body, styles: { fontSize: 7 }, headStyles: { fillColor: cw, fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } } }) : y;
+    y = a1 + 8; ys = y;
+    const a2 = table({ head: [['Their defense', 'Our poss', 'Pts / poss scored']], body: r.schemes.theirD.map(x => [x.v, x.n, x.n ? n2(x.ppp) : '—']) }, M, half);
+    y = a2 + 10;
     h2('Paint touches and ball reversals', 'points per possession by how many happened');
     ys = y;
     const tw2 = (a, b) => a.map((x, i) => [x.label, x.n, x.n ? n2(x.ppp) : '—', b[i].n, b[i].n ? n2(b[i].ppp) : '—']);

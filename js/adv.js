@@ -113,6 +113,21 @@
       });
   }
 
+  /* defensive breakdown by scheme (WHS defense). Stats are charged to the phase active when they happened:
+     a press possession that gets broken counts for the press until the break and for the fallback after it. */
+  function defSchemes(d) {
+    return E.OUR_D.map(s => {
+      const z = (d.def && d.def[s]) || {}, g = k => z[k] || 0;
+      const fgm = g('fgm'), fga = g('fga'), tpm = g('tpm'), tpa = g('tpa'), poss = g('poss');
+      return { scheme: s, press: !!E.PRESS_FALLBACK[s], fallback: E.PRESS_FALLBACK[s] || null, poss, pts: g('pts'), ppp: div(g('pts'), poss),
+        fgm, fga, fgPct: div(fgm, fga), twoM: fgm - tpm, twoA: fga - tpa, twoPct: div(fgm - tpm, fga - tpa), tpm, tpa, tpPct: div(tpm, tpa), efg: fga ? (fgm + 0.5 * tpm) / fga : null,
+        tpaRate: div(tpa, fga), ftm: g('ftm'), fta: g('fta'), ftRate: div(g('fta'), fga),
+        oreb: g('oreb'), dreb: g('dreb'), orbPct: div(g('oreb'), g('oreb') + g('dreb')), sc: g('sc'),
+        to: g('to'), stl: g('stl'), toPct: div(g('to'), poss), pf: g('pf'), spf: g('spf'), pfPer10: poss ? 10 * g('pf') / poss : null,
+        faced: g('faced'), broken: g('broken'), breakPct: div(g('broken'), g('faced')) };
+    });
+  }
+
   function lineups(d, t) {
     const map = {};
     counted(d).forEach(x => {
@@ -216,6 +231,7 @@
       d.possList.forEach(x => m.possList.push(Object.assign({ gameId: game.id }, x)));
       d.shots.forEach(s => m.shots.push(Object.assign({ gameId: game.id }, s)));
       d.toList.forEach(x => m.toList.push(x));
+      m.def = m.def || {}; Object.keys(d.def || {}).forEach(s => { m.def[s] = m.def[s] || {}; Object.keys(d.def[s]).forEach(k => { m.def[s][k] = (m.def[s][k] || 0) + d.def[s][k]; }); });
       ['w', 'o'].forEach(t => { m.teamReb[t].o += d.teamReb[t].o; m.teamReb[t].d += d.teamReb[t].d; });
       possSum += rep.avgPoss; elSum += rep.elapsed;
       const T = rep.teams.w;
@@ -231,11 +247,12 @@
     return Object.assign(rep, {
       merged: m, games: gameLog.sort((a, b) => (a.date || '').localeCompare(b.date || '')), nGames: list.length,
       record: { w: finals.filter(g => g.result === 'W').length, l: finals.filter(g => g.result === 'L').length, t: finals.filter(g => g.result === 'T').length, inProgress: gameLog.length - finals.length },
+      defense: defSchemes(m),
       schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) },
       touches: { ptW: E.touchSplits(m, 'pt', null, 'w'), ptO: E.touchSplits(m, 'pt', null, 'o'), revW: E.touchSplits(m, 'rev', null, 'w'), revO: E.touchSplits(m, 'rev', null, 'o') }
     });
   }
 
-  const api = { season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
+  const api = { defSchemes, season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
   if (typeof module !== 'undefined') module.exports = api; else root.HLA = api;
 })(typeof window !== 'undefined' ? window : globalThis);
