@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.8.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -306,8 +306,8 @@
     const c = (h, f, show) => ({ h, f, show: show || (v => (v == null ? '—' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(1)) : v)) });
     const pct = (h, f) => c(h, f, fmt.p);
     const base = [c('GP', p => p.gp), c('MIN', pg('min'))];
-    if (tab === 'pergame') return base.concat([c('PTS', pg('pts')), c('REB', pg('reb')), c('OREB', pg('oreb')), c('AST', pg('ast')), c('SCR AST', pg('sast')), c('FT AST', pg('ftast')), c('STL', pg('stl')), c('BLK', pg('blk')), c('TO', pg('to')), c('PF', pg('pf')), c('DEFL', p => (p.gp ? (p.defl + p.stl) / p.gp : null)), c('PRF', pg('prf')), c('+/-', p => p.pm, fmt.sg)]);
-    if (tab === 'totals') return [c('GP', p => p.gp), c('MIN', p => p.min), c('PTS', p => p.pts), c('FG', p => p.fgm + '-' + p.fga), c('3PT', p => p.tpm + '-' + p.tpa), c('FT', p => p.ftm + '-' + p.fta), c('REB', p => p.reb), c('AST', p => p.ast), c('SCR AST', p => p.sast), c('FT AST', p => p.ftast), c('STL', p => p.stl), c('BLK', p => p.blk), c('TO', p => p.to), c('PF', p => p.pf), c('CHG', p => p.chg), c('+/-', p => p.pm, fmt.sg), c('PRF', p => p.prf)];
+    if (tab === 'pergame') return base.concat([c('PTS', pg('pts')), c('REB', pg('reb')), c('OREB', pg('oreb')), c('AST', pg('ast')), c('SCR AST', pg('sast')), c('FT AST', pg('ftast')), c('STL', pg('stl')), c('BLK', pg('blk')), c('TO', pg('to')), c('PF', pg('pf')), c('FD', pg('fd')), c('DEFL', p => (p.gp ? (p.defl + p.stl) / p.gp : null)), c('PRF', pg('prf')), c('+/-', p => p.pm, fmt.sg)]);
+    if (tab === 'totals') return [c('GP', p => p.gp), c('MIN', p => p.min), c('PTS', p => p.pts), c('FG', p => p.fgm + '-' + p.fga), c('3PT', p => p.tpm + '-' + p.tpa), c('FT', p => p.ftm + '-' + p.fta), c('REB', p => p.reb), c('AST', p => p.ast), c('SCR AST', p => p.sast), c('FT AST', p => p.ftast), c('STL', p => p.stl), c('BLK', p => p.blk), c('TO', p => p.to), c('PF', p => p.pf), c('FD', p => p.fd), c('CHG', p => p.chg), c('+/-', p => p.pm, fmt.sg), c('PRF', p => p.prf)];
     if (tab === 'shooting') return base.concat([c('FG', p => p.fgm + '-' + p.fga), pct('FG%', p => (p.fga ? p.fgm / p.fga : null)), c('3PT', p => p.tpm + '-' + p.tpa), pct('3P%', p => (p.tpa ? p.tpm / p.tpa : null)), c('FT', p => p.ftm + '-' + p.fta), pct('FT%', p => (p.fta ? p.ftm / p.fta : null)), pct('eFG%', p => p.efg), pct('TS%', p => p.ts), pct('3PA rate', p => (p.fga ? p.tpa / p.fga : null)), c('FT rate', p => (p.fga ? p.fta / p.fga : null), fmt.n2), c('PPU', p => p.ppu, fmt.n2)]);
     if (tab === 'advanced') return base.concat([c('USG%', p => p.usg, fmt.n1), c('TS%', p => p.ts, fmt.p), c('AST%', p => p.astPct, fmt.n1), c('TOV%', p => p.tovPct, fmt.n1), c('ORB%', p => p.orbPct, fmt.n1), c('DRB%', p => p.drbPct, fmt.n1), c('On ORtg', p => p.onOrtg, fmt.n1), c('On DRtg', p => p.onDrtg, fmt.n1), c('On-Off', p => p.onOff, fmt.sg), c('APM', p => (r.apm ? p.apm : null), fmt.sg), c('Chaos /100', p => p.chaosRate, fmt.n1), c('GmSc /G', p => (p.gp ? p.log.reduce((a, x) => a + (x.gmsc || 0), 0) / p.gp : null), fmt.n1)]);
     return [];
@@ -404,6 +404,7 @@
     if (m === 'ftWho') { if (pend.fouledTeam && p.t !== pend.fouledTeam) return; if (pend.ftAst && pend.ftAst === id) { toast('That\'s the passer. Tap the player who was fouled.'); return; } prepFT(id); return; }
     if (m === 'toWho') { if (p.t === d.poss) go('toType', { pid: id }); return; }
     if (m === 'toStealer') { if (p.t !== d.poss) add({ k: 'to', pid: pend.pid, ty: pend.ty, stealer: id }); return; }
+    if (m === 'fdWho') { if (p.t === pend.victims) add({ k: 'fdrawn', pid: id }); return; }
     if (m === 'chargeBy') { if (p.t === pend.victims) add({ k: 'charge', pid: id }); return; }
     if (m === 'foulWho') { go('foulType', { pid: id, team: p.t, gt: pend.gt }); return; }
     if (m === 'ftAst') { if (p.t === 'w' && id !== pend.shooter) add({ k: 'ftast', pid: id }, pend.thenReb ? REB() : null); return; }
@@ -428,6 +429,7 @@
     let nx = null;
     const a1 = ty === 'Shooting' ? andOneShot(pend.team) : null;
     if (a1) nx = { mode: 'ftShots', pend: { fouledTeam: E.other(pend.team), expected: 1, shooting: true, label: 'and-one', shooter: a1.pid, seq: [], auto: true } };
+    else if (!next && ['Common', 'Loose ball'].includes(ty) && pend.team !== d.poss) nx = { mode: 'fdWho', pend: { victims: E.other(pend.team) } }; // who drew it (no free throws)
     else if (next) {
       if (next.mode === 'chargeBy') nx = pend.pid ? { mode: 'chargeBy', pend: { victims: next.victims } } : null;
       else nx = { mode: next.mode, pend: next };
@@ -455,13 +457,20 @@
       return { team, title: (p ? tag(p) : tn(team) + (bench ? ' bench / coach' : ' · player unknown')) + ' — ' + (bench ? 'Technical' : ty), big: p ? ord(p.pf) + ' foul' : '', sub: tn(team) + ' team fouls: ' + tf + ' · ' + bon, extra, level };
     };
   }
+  /* BLOB / FB: tag the possession (tapped right after a make, it tags the possession that just scored) */
+  function playTypeBtns() {
+    const d = S.d, justScored = S.mode === 'assist' && d.lastShot && d.lastShot.made && d.possList.length;
+    const cur = justScored ? d.possList[d.possList.length - 1].play : d.cur.play, team = justScored ? d.possList[d.possList.length - 1].team : d.poss;
+    return '<span class="lbl" style="margin-left:10px">Play</span><span class="row" style="gap:4px">' + E.PLAY_TYPES.map(v => '<button class="chipd" style="min-width:64px;' + (E.normPlay(cur) === v ? 'border:2px solid var(--amber);background:#3A3220;font-weight:900;color:var(--ink)' : '') + '" ' +
+      A(() => add({ k: 'ptype', v: E.normPlay(cur) === v ? null : v, prev: !!justScored }, { mode: S.mode, pend: S.pend })) + ' aria-label="' + (v === 'FB' ? 'Fast break' : 'Baseline out of bounds') + ' for the ' + esc(tn(team)) + ' possession">' + v + '</button>').join('') + '</span>';
+  }
   function playChips(pend) {
     return '<div class="row" style="flex-wrap:nowrap;gap:6px">' + [['CS', 'Catch & shoot'], ['OTD', 'Off dribble']].map(([v, lab]) => '<button class="btn sm" style="flex:1;' + (pend.cre === v ? 'border:2px solid var(--ink);background:var(--line);color:var(--ink)' : 'background:transparent') + '" ' + A(() => { pend.cre = pend.cre === v ? null : v; render(); }) + '>' + lab + '</button>').join('') + '</div>' +
       '<div class="row" style="flex-wrap:nowrap;gap:6px">' + E.PLAY_TYPES.map(c => '<button class="btn sm" style="flex:1;' + (pend.play === c ? 'border:2px solid var(--amber);background:#3A3220;color:var(--ink)' : 'background:transparent') + '" ' + A(() => { pend.play = pend.play === c ? null : c; render(); }) + '>' + c + '</button>').join('') + '</div>';
   }
   function vLive() {
     const d = S.d, g = S.game, m = S.mode, pend = S.pend;
-    const activeTeams = { shooter: [d.poss], assist: pend.shooter ? [P(pend.shooter).t] : null, blkWho: [E.other(d.poss)], rebWho: ['w', 'o'], boxout: ['w'], ftWho: pend.fouledTeam ? [pend.fouledTeam] : ['w', 'o'], toWho: [d.poss], toStealer: [E.other(d.poss)], chargeBy: [pend.victims], foulWho: ['w', 'o'], ftAst: ['w'], ftAstPre: ['w'] }[m];
+    const activeTeams = { shooter: [d.poss], assist: pend.shooter ? [P(pend.shooter).t] : null, blkWho: [E.other(d.poss)], rebWho: ['w', 'o'], boxout: ['w'], ftWho: pend.fouledTeam ? [pend.fouledTeam] : ['w', 'o'], toWho: [d.poss], toStealer: [E.other(d.poss)], chargeBy: [pend.victims], foulWho: ['w', 'o'], ftAst: ['w'], ftAstPre: ['w'], fdWho: pend.victims ? [pend.victims] : null }[m];
     const chips = t => d.on[t].map(id => {
       const p = P(id), live = activeTeams ? activeTeams.includes(t) : true;
       const last = p.recent.slice(-4), mk = last.reduce((a, b) => a + b, 0);
@@ -490,7 +499,7 @@
       const three = E.isThree(pend.spot.x, pend.spot.y);
       pop = '<div class="pop" style="' + st + '"><span class="small muted">' + esc(tn(d.poss)) + ' shot · ' + esc(E.zoneName(pend.spot.x, pend.spot.y)) + ' · ' + (three ? '3PT' : '2PT') + '</span>' +
         (DET() ? '<div class="row" style="flex-wrap:nowrap">' + ['Open', 'Contested'].map(c => '<button class="btn sm" style="flex:1;' + (pend.contest === c ? 'border:2px solid var(--ink);background:var(--line)' : 'background:transparent') + '" ' + A(() => { pend.contest = pend.contest === c ? null : c; render(); }) + '>' + c + '</button>').join('') + '</div>' + playChips(pend) : '') +
-        '<div style="display:grid;grid-template-columns:repeat(' + (DET() ? 3 : 2) + ',1fr);gap:8px"><button class="bigb" style="border:none;background:' + col(d.poss) + ';color:#0E141B" ' + A(() => go('shooter', Object.assign({}, pend, { make: true }))) + '>Make</button><button class="bigb" ' + A(() => go('shooter', Object.assign({}, pend, { make: false }))) + '>Miss</button>' + (DET() ? '<button class="bigb" style="font-size:15px" ' + A(() => go('shooter', Object.assign({}, pend, { make: false, blocked: true }))) + '>Blocked</button>' : '') + '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"><button class="bigb" style="border:none;background:' + col(d.poss) + ';color:#0E141B" ' + A(() => go('shooter', Object.assign({}, pend, { make: true }))) + '>Make</button><button class="bigb" ' + A(() => go('shooter', Object.assign({}, pend, { make: false }))) + '>Miss</button><button class="bigb" style="font-size:15px" ' + A(() => go('shooter', Object.assign({}, pend, { make: false, blocked: true }))) + '>Blocked</button></div>' +
         '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
     }
     if (m === 'quick') pop = '<div class="pop" style="left:50%;top:50%;transform:translate(-50%,-50%);width:320px"><span class="small muted">' + esc(tn(d.poss)) + ' shot without a spot</span>' + (DET() ? playChips(pend) : '') + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
@@ -503,8 +512,8 @@
       const grid = (list, k) => '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">' + list.map(([lab, r]) => '<button class="mbtn" style="border:1px solid ' + (r === 'good' || r === 'fpu' ? col('w') : 'var(--amber)') + '" ' + A(rec(k, r)) + '>' + lab + '</button>').join('') + '</div>';
       defMenu = '<div class="defmenu" style="border:2px solid ' + col('w') + '"><span style="font-weight:800;font-size:16px">' + esc(tag(dp)) + ' · defense (' + esc(d.ourD) + ')</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="mbtn" style="border:2px solid ' + col('w') + ';background:#3D2226" ' + A(rec('defl')) + '>Deflection</button><button class="mbtn" style="border:2px solid ' + col('w') + ';background:#3D2226" ' + A(rec('lb')) + '>Loose ball</button></div><span class="lbl">On-ball</span>' + grid(E.OB_RESULTS, 'ob') + '<span class="lbl">Closeout</span>' + grid(E.CO_RESULTS, 'co') + '<button class="btn sm ghost" ' + A(() => go('idle')) + '>Cancel</button></div>';
     }
-    const banners = { tip: 'Opening tip: who won it?', shooter: 'Tap the ' + tn(d.poss) + ' shooter', assist: pend.scrPick ? 'Screen assist: tap the screener' : 'Assist? Tap the passer, or None', blkWho: 'Who blocked it?', rebSpot: 'Tap where the rebound was secured', rebWho: 'Who got the rebound?', boxout: 'Missed box-out? (optional)', ftCount: '', ftWho: pend.fouledTeam ? 'Who was fouled? (' + tn(pend.fouledTeam) + ' shoots)' : 'Who is shooting?', ftAst: 'FT assist? (optional)', ftAstPre: 'FT assist: whose pass drew the foul?', toWho: 'Who turned it over? (' + tn(d.poss) + ')', toType: 'Turnover type', toStealer: 'Who caused it? (' + tn(E.other(d.poss)) + ')', chargeBy: 'Charge taken by? (optional)' };
-    const banner = banners[m] ? '<div class="banner"><span>' + esc(banners[m]) + '</span>' + (m === 'rebSpot' ? '<button style="border:1px solid #0E141B;background:transparent" ' + A(() => go('rebWho', { reb: null })) + '>Skip spot</button>' : '') + (m !== 'tip' ? '<button style="border:none;background:#0E141B;color:#fff" ' + A(() => go('idle')) + '>' + (['assist', 'boxout', 'chargeBy', 'ftAst'].includes(m) ? 'Skip' : 'Cancel') + '</button>' : '') + '</div>' : '';
+    const banners = { tip: 'Opening tip: who won it?', shooter: 'Tap the ' + tn(d.poss) + ' shooter', assist: pend.scrPick ? 'Screen assist: tap the screener' : 'Assist? Tap the passer, or None', blkWho: 'Who blocked it?', rebSpot: 'Tap where the rebound was secured', rebWho: 'Who got the rebound?', boxout: 'Missed box-out? (optional)', ftCount: '', ftWho: pend.fouledTeam ? 'Who was fouled? (' + tn(pend.fouledTeam) + ' shoots)' : 'Who is shooting?', ftAst: 'FT assist? (optional)', ftAstPre: 'FT assist: whose pass drew the foul?', toWho: 'Who turned it over? (' + tn(d.poss) + ')', toType: 'Turnover type', toStealer: 'Who caused it? (' + tn(E.other(d.poss)) + ')', chargeBy: 'Charge taken by? (optional)', fdWho: 'Who was fouled? (foul drawn · optional)' };
+    const banner = banners[m] ? '<div class="banner"><span>' + esc(banners[m]) + '</span>' + (m === 'rebSpot' ? '<button style="border:1px solid #0E141B;background:transparent" ' + A(() => go('rebWho', { reb: null })) + '>Skip spot</button>' : '') + (m !== 'tip' ? '<button style="border:none;background:#0E141B;color:#fff" ' + A(() => go('idle')) + '>' + (['assist', 'boxout', 'chargeBy', 'ftAst', 'fdWho'].includes(m) ? 'Skip' : 'Cancel') + '</button>' : '') + '</div>' : '';
     // strip
     let strip = '';
     if (m === 'assist') {
@@ -604,6 +613,7 @@
       '<button class="btn sm" style="border:2px solid ' + (d.arrow ? col(d.arrow) : 'var(--amber)') + '" ' + A(() => { if (!d.arrow) go('tip'); else add({ k: 'held' }); }) + '>' + (d.arrow ? 'Arrow → ' + esc(tn(d.arrow)) + ' · held ball' : 'Opening tip') + '</button>' +
       '<button class="btn sm" ' + A(() => { S.overlay = 'box'; render(); }) + '>Box</button><button class="btn sm" ' + A(() => { S.overlay = 'glance'; render(); }) + '>Glance</button><button class="btn sm" ' + A(() => { S.overlay = 'menu'; render(); }) + '>Menu</button></span></header>';
     const ctx = '<div class="panel bar ctx"><span class="lbl">Our D</span><span class="row" style="gap:4px">' + E.OUR_D.map(v => '<button class="chipd" style="' + (d.ourD === v ? 'border:2px solid ' + col('w') + ';background:#3D2226;font-weight:800' : '') + '" ' + A(() => { if (d.ourD !== v) add({ k: 'ourD', v }, { mode: S.mode, pend: S.pend }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
+      playTypeBtns() +
       '<span class="lbl" style="margin-left:10px">Their D</span><span class="row" style="gap:4px">' + E.THEIR_D.map(v => '<button class="chipd" style="' + (d.theirD === v ? 'border:2px solid ' + col('o') + ';background:#1D3350;font-weight:800' : '') + '" ' + A(() => { if (d.theirD !== v) add({ k: 'theirD', v }, { mode: S.mode, pend: S.pend }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
       (d.poss === 'o' && E.PRESS_FALLBACK[d.dph] && !d.final ? '<button class="btn" style="margin-left:auto;height:44px;padding:0 16px;border:none;background:var(--amber);color:#0E141B;font-weight:900;font-size:15px" ' + A(() => add({ k: 'pbrk' }, { mode: S.mode, pend: S.pend })) + '>' + esc(d.dph) + ' broken → ' + esc(E.PRESS_FALLBACK[d.dph]) + '</button>'
         : '<span class="small muted" style="margin-left:auto">' + (d.poss === 'o' && !d.final ? 'Defending in ' + esc(d.dph) : DET() ? 'Tap a ' + esc(g.ours.short) + ' player for defense' : '') + '</span>') + '</div>';
@@ -621,9 +631,9 @@
     if (o === 'box') {
       const team = t => {
         const ps = (t === 'w' ? g.ours : g.opp).roster.map(r => P(r.id)).filter(Boolean).sort(E.byNum);
-        const row = (p, bold) => '<tr style="' + (bold ? 'font-weight:800' : '') + '"><td>' + esc(p.num) + '</td><td>' + esc(p.name || '') + (p.id && d.on[t].includes(p.id) ? ' •' : '') + '</td><td>' + (p.secs != null ? Math.round(((p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0)) / 60) : '') + '</td><td>' + p.pts + '</td><td>' + p.fgm + '-' + p.fga + '</td><td>' + p.tpm + '-' + p.tpa + '</td><td>' + p.ftm + '-' + p.fta + '</td><td>' + p.reb + '</td><td>' + p.oreb + '</td><td>' + p.ast + '</td><td>' + (t === 'w' ? p.ftast : '—') + '</td><td>' + (t === 'w' ? p.sast : '—') + '</td><td>' + p.stl + '</td><td>' + p.blk + '</td><td>' + p.to + '</td><td>' + p.pf + '</td></tr>';
+        const row = (p, bold) => '<tr style="' + (bold ? 'font-weight:800' : '') + '"><td>' + esc(p.num) + '</td><td>' + esc(p.name || '') + (p.id && d.on[t].includes(p.id) ? ' •' : '') + '</td><td>' + (p.secs != null ? Math.round(((p.secs || 0) + (p.since != null ? Math.max(0, p.since - d.lastClock) : 0)) / 60) : '') + '</td><td>' + p.pts + '</td><td>' + p.fgm + '-' + p.fga + '</td><td>' + p.tpm + '-' + p.tpa + '</td><td>' + p.ftm + '-' + p.fta + '</td><td>' + p.reb + '</td><td>' + p.oreb + '</td><td>' + p.ast + '</td><td>' + (t === 'w' ? p.ftast : '—') + '</td><td>' + (t === 'w' ? p.sast : '—') + '</td><td>' + p.stl + '</td><td>' + p.blk + '</td><td>' + p.to + '</td><td>' + p.pf + '</td><td>' + (p.fd || 0) + '</td></tr>';
         const tot = E.teamTotals(d, t); tot.num = ''; tot.name = 'Team'; tot.secs = null;
-        return '<table class="box" style="color:' + col(t) + '"><thead><tr><th>#</th><th>' + esc(t === 'w' ? g.ours.name : g.opp.name) + '</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>OR</th><th>AST</th><th>FT AST</th><th>SCR AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th></tr></thead><tbody style="color:var(--ink)">' + ps.map(p => row(p)).join('') + row(tot, true) + '</tbody></table>';
+        return '<table class="box" style="color:' + col(t) + '"><thead><tr><th>#</th><th>' + esc(t === 'w' ? g.ours.name : g.opp.name) + '</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>OR</th><th>AST</th><th>FT AST</th><th>SCR AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th><th>FD</th></tr></thead><tbody style="color:var(--ink)">' + ps.map(p => row(p)).join('') + row(tot, true) + '</tbody></table>';
       };
       return '<div class="overlay"><div class="row"><h1>Box score</h1><span class="muted small">MIN uses the times entered at subs</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:16px">' + team('w') + team('o') + '</div></div>';
     }
@@ -686,7 +696,7 @@
         '<div class="card"><h2>PDF reports</h2><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'halftime')) + '>Halftime report (1 page)</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'final')) + '>Game report</button><button class="btn" ' + A(() => window.HLPDF.share(g, d, 'advanced')) + '>Advanced statistics report</button><span class="small muted">Made on this iPad, no internet needed. Use the share sheet to save to Files, print or AirDrop.</span></div></div></div>';
     }
     if (o === 'edit') return vEdit();
-    if (o === 'defense') return '<div class="overlay"><div class="row"><h1>Defense by scheme</h1><span class="small muted">each stat counts for the defense we were in when it happened</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.defSchemes(d)) + '</div></div>';
+    if (o === 'defense') return '<div class="overlay"><div class="row"><h1>Our Defense</h1><span class="small muted">a press counts until it is broken, then the half-court defense takes over</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.defSchemes(d)) + '</div></div>';
     if (o === 'tosnap') return S.snapId ? vTimeout() : vSnap();
     if (o === 'plays') {
       const rows = d.log.slice().reverse().map(l => { const ev = S.events.find(e => e.id === l.id); return '<div class="listrow" style="padding:6px 10px"><span style="flex:1">' + esc(l.text) + (ev && ev.inserted ? ' <span class="small" style="color:var(--amber)">added later</span>' : '') + '</span>' +
@@ -698,6 +708,7 @@
     return '';
   }
   /* ---------- defense by scheme: one table for the live overlay and the season screen ---------- */
+  const sName = v => String(v).replace(/\b[a-z]/g, c => c.toUpperCase());
   function defTable(rows) {
     const used = rows.filter(r => r.poss || r.fga || r.to);
     if (!used.length) return '<p class="muted">No opponent possessions yet.</p>';
@@ -706,9 +717,9 @@
       ['Off. rebounds allowed', r => r.oreb + (r.oreb + r.dreb ? ' (' + pc(r.orbPct) + ')' : ''), r => r.orbPct, 'low'], ['2nd-chance pts', r => r.sc, null], ['Turnovers forced', r => r.to + (r.stl ? ' (' + r.stl + ' stl)' : ''), null], ['TO per poss', r => pc(r.toPct), r => r.toPct, 'high'], ['Fouls', r => r.pf, null], ['Shooting fouls', r => r.spf, null], ['Fouls per 10 poss', r => (r.pfPer10 == null ? '—' : r.pfPer10.toFixed(1)), r => r.pfPer10, 'low'], ['Opp FT', r => r.ftm + '-' + r.fta, null], ['Press broken', r => (r.press ? r.broken + ' of ' + r.faced + ' (' + pc(r.breakPct) + ')' : '—'), r => (r.press ? r.breakPct : null), 'low']];
     const best = {};
     cols.forEach(([h, , val, dir]) => { if (!val) return; const v = used.filter(r => r.poss >= 5).map(val).filter(x => x != null); if (v.length > 1) best[h] = dir === 'low' ? Math.min(...v) : Math.max(...v); });
-    return '<table class="box"><thead><tr><th></th>' + used.map(r => '<th style="font-size:14px">' + esc(r.scheme) + (r.press ? '<br><span class="small muted">→ ' + esc(r.fallback) + ' once broken</span>' : '') + '</th>').join('') + '</tr></thead><tbody>' +
+    return '<table class="box"><thead><tr><th>Our Defense</th>' + used.map(r => '<th style="font-size:14px">' + esc(sName(r.scheme)) + (r.press ? ' → ' + esc(sName(r.fallback)) : '') + '</th>').join('') + '</tr></thead><tbody>' +
       cols.map(([h, f, val]) => '<tr><td style="font-weight:700">' + h + '</td>' + used.map(r => { const isBest = val && best[h] != null && r.poss >= 5 && val(r) === best[h]; return '<td style="' + (isBest ? 'color:#3DD6A0;font-weight:800' : '') + '">' + f(r) + '</td>'; }).join('') + '</tr>').join('') +
-      '</tbody></table><p class="small muted">Green = best among defenses with 5+ possessions. A press possession that gets broken counts once for the press (until the break) and once for the half-court defense after it.</p>';
+      '</tbody></table><p class="small muted">Green = best among defenses with 5+ possessions. A broken press possession counts for the press until the break and for the half-court defense after it.</p>';
   }
   /* ---------- timeout screen: countdown, score, and the stretch since the last stoppage ---------- */
   function stretchStats(endIdx, inclusive) {

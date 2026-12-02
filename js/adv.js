@@ -94,7 +94,7 @@
         const chaosEv = p.defl + p.stl + p.chg + p.blk + p.ob.fpu + p.lb;
         const gmsc = p.pts + 0.4 * p.fgm - 0.7 * p.fga - 0.4 * (p.fta - p.ftm) + 0.7 * p.oreb + 0.3 * (p.reb - p.oreb) + p.stl + 0.7 * p.ast + 0.7 * p.blk - 0.4 * p.pf - p.to;
         return {
-          id: p.id, num: p.num, name: p.name, min: minutes(d, p), pts: p.pts, reb: p.reb, oreb: p.oreb, defl: p.defl, chg: p.chg, lb: p.lb, fpu: p.ob.fpu, ast: p.ast, to: p.to, stl: p.stl, blk: p.blk, pf: p.pf,
+          id: p.id, num: p.num, name: p.name, min: minutes(d, p), pts: p.pts, reb: p.reb, oreb: p.oreb, fd: p.fd, defl: p.defl, chg: p.chg, lb: p.lb, fpu: p.ob.fpu, ast: p.ast, to: p.to, stl: p.stl, blk: p.blk, pf: p.pf,
           fgm: p.fgm, fga: p.fga, tpm: p.tpm, tpa: p.tpa, ftm: p.ftm, fta: p.fta, ftast: p.ftast, pm: p.pm,
           onPossO: onO.length, onPossD: onD.length, offPossO: offO.length, offPossD: offD.length,
           onPtsO: sum(onO, x => x.pts), onPtsD: sum(onD, x => x.pts), offPtsO: sum(offO, x => x.pts), offPtsD: sum(offD, x => x.pts),
