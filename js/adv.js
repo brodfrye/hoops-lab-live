@@ -115,17 +115,62 @@
 
   /* defensive breakdown by scheme (WHS defense). Stats are charged to the phase active when they happened:
      a press possession that gets broken counts for the press until the break and for the fallback after it. */
+  function defRow(key, label, z) {
+    const g = k => z[k] || 0, fgm = g('fgm'), fga = g('fga'), tpm = g('tpm'), tpa = g('tpa'), poss = g('poss'), pts = g('pts');
+    return { scheme: key, label, press: !!E.PRESS_FALLBACK[key], poss, pts, ppp: div(pts, poss),
+      fgm, fga, fgPct: div(fgm, fga), twoM: fgm - tpm, twoA: fga - tpa, twoPct: div(fgm - tpm, fga - tpa), tpm, tpa, tpPct: div(tpm, tpa), efg: fga ? (fgm + 0.5 * tpm) / fga : null,
+      tpaRate: div(tpa, fga), ftm: g('ftm'), fta: g('fta'), ftRate: div(g('fta'), fga),
+      oreb: g('oreb'), oreb2: g('oreb2'), oreb3: g('oreb3'), orebFt: g('orebFt'), dreb: g('dreb'), orbPct: div(g('oreb'), g('oreb') + g('dreb')), drbPct: div(g('dreb'), g('oreb') + g('dreb')),
+      scOpp: g('scOpp'), scFgm: g('scFgm'), scFga: g('scFga'), scFgPct: div(g('scFgm'), g('scFga')), sc: g('sc'), scShare: div(g('sc'), pts),
+      to: g('to'), stl: g('stl'), toPct: div(g('to'), poss), pf: g('pf'), spf: g('spf'), pfPer10: poss ? 10 * g('pf') / poss : null,
+      faced: g('faced'), broken: g('broken'), breakPct: div(g('broken'), g('faced')), pressTO: g('pressTO'), pressTOPct: div(g('pressTO'), g('faced')),
+      blobPoss: g('blobPoss'), blobPts: g('blobPts'), blobPpp: div(g('blobPts'), g('blobPoss')) };
+  }
+  /* defense by phase (Man, 23 Zone, 22 Press, 22 → 23, 90 Press, 90 → Man, Transition D), from the possession list */
   function defSchemes(d) {
-    return E.OUR_D.map(s => {
-      const z = (d.def && d.def[s]) || {}, g = k => z[k] || 0;
-      const fgm = g('fgm'), fga = g('fga'), tpm = g('tpm'), tpa = g('tpa'), poss = g('poss');
-      return { scheme: s, press: !!E.PRESS_FALLBACK[s], fallback: E.PRESS_FALLBACK[s] || null, poss, pts: g('pts'), ppp: div(g('pts'), poss),
-        fgm, fga, fgPct: div(fgm, fga), twoM: fgm - tpm, twoA: fga - tpa, twoPct: div(fgm - tpm, fga - tpa), tpm, tpa, tpPct: div(tpm, tpa), efg: fga ? (fgm + 0.5 * tpm) / fga : null,
-        tpaRate: div(tpa, fga), ftm: g('ftm'), fta: g('fta'), ftRate: div(g('fta'), fga),
-        oreb: g('oreb'), dreb: g('dreb'), orbPct: div(g('oreb'), g('oreb') + g('dreb')), sc: g('sc'),
-        to: g('to'), stl: g('stl'), toPct: div(g('to'), poss), pf: g('pf'), spf: g('spf'), pfPer10: poss ? 10 * g('pf') / poss : null,
-        faced: g('faced'), broken: g('broken'), breakPct: div(g('broken'), g('faced')) };
+    const agg = E.defAgg(d);
+    return E.PHASES.map(([k, label]) => defRow(k, label, agg[k] || {}));
+  }
+  /* each WHS player's defense, split by phase (possessions he was on the floor for) */
+  function playerDefByPhase(d, roster) {
+    const list = E.defPossList(d), out = {};
+    list.forEach(x => {
+      const ph = E.possPhases(x);
+      (x.onW || []).forEach(pid => {
+        Object.keys(ph).forEach(k => {
+          const z = ph[k], m = (out[pid] = out[pid] || {}), a = m[k] || (m[k] = { poss: 0, pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, oreb: 0, dreb: 0, to: 0, sc: 0, pf: 0, blk: 0, stl: 0, chg: 0 });
+          a.poss++; ['pts', 'fgm', 'fga', 'tpm', 'tpa', 'oreb', 'dreb', 'to', 'sc'].forEach(f => { a[f] += z[f] || 0; });
+          const own = z.pl && z.pl[pid]; if (own) ['pf', 'blk', 'stl', 'chg'].forEach(f => { a[f] += own[f] || 0; });
+        });
+      });
     });
+    const ids = roster.map(r => r.id).filter(id => out[id] && d.players[id]).sort((a, b) => E.byNum(d.players[a], d.players[b]));
+    return ids.map(id => ({ id, num: d.players[id].num, name: d.players[id].name, phases: E.PHASES.map(([k, label]) => { const a = out[id][k]; return a ? Object.assign({ key: k, label, drtg: a.poss ? 100 * a.pts / a.poss : null, fgPct: div(a.fgm, a.fga), drbPct: div(a.dreb, a.dreb + a.oreb) }, a) : null; }).filter(Boolean) }));
+  }
+  /* WHS five-man units by defensive phase */
+  function lineupsByPhase(d) {
+    const map = {};
+    E.defPossList(d).forEach(x => {
+      if ((x.onW || []).length !== 5) return;
+      const lk = x.onW.slice().sort().join('|'), ph = E.possPhases(x);
+      Object.keys(ph).forEach(k => {
+        const z = ph[k], key = lk + '#' + k, m = map[key] || (map[key] = { ids: x.onW.slice().sort((a, b) => E.byNum(d.players[a], d.players[b])), phase: k, poss: 0, pts: 0, fgm: 0, fga: 0, oreb: 0, dreb: 0, to: 0 });
+        m.poss++; ['pts', 'fgm', 'fga', 'oreb', 'dreb', 'to'].forEach(f => { m[f] += z[f] || 0; });
+      });
+    });
+    return Object.values(map).map(m => Object.assign(m, { label: (E.PHASES.find(p => p[0] === m.phase) || [0, m.phase])[1], drtg: 100 * m.pts / m.poss, fgPct: div(m.fgm, m.fga), drbPct: div(m.dreb, m.dreb + m.oreb), toPct: m.to / m.poss })).sort((a, b) => b.poss - a.poss);
+  }
+  /* WHS five-man units against each opponent five-man unit on the floor (both ends) */
+  function lineupMatchups(d) {
+    const map = {};
+    counted(d).forEach(x => {
+      if ((x.onW || []).length !== 5 || (x.onO || []).length !== 5) return;
+      const key = x.onW.slice().sort().join('|') + '#' + x.onO.slice().sort().join('|');
+      const m = map[key] || (map[key] = { w: x.onW.slice().sort((a, b) => E.byNum(d.players[a], d.players[b])), o: x.onO.slice().sort((a, b) => E.byNum(d.players[a], d.players[b])), offPoss: 0, defPoss: 0, ptsFor: 0, ptsAgainst: 0 });
+      if (x.team === 'w') { m.offPoss++; m.ptsFor += x.pts; } else { m.defPoss++; m.ptsAgainst += x.pts; }
+    });
+    return Object.values(map).map(m => Object.assign(m, { poss: m.offPoss + m.defPoss, pm: m.ptsFor - m.ptsAgainst, ortg: m.offPoss ? 100 * m.ptsFor / m.offPoss : null, drtg: m.defPoss ? 100 * m.ptsAgainst / m.defPoss : null }))
+      .map(m => Object.assign(m, { net: m.ortg != null && m.drtg != null && m.poss >= MIN.lineupPoss ? m.ortg - m.drtg : null })).sort((a, b) => b.poss - a.poss);
   }
 
   function lineups(d, t) {
@@ -231,7 +276,6 @@
       d.possList.forEach(x => m.possList.push(Object.assign({ gameId: game.id }, x)));
       d.shots.forEach(s => m.shots.push(Object.assign({ gameId: game.id }, s)));
       d.toList.forEach(x => m.toList.push(x));
-      m.def = m.def || {}; Object.keys(d.def || {}).forEach(s => { m.def[s] = m.def[s] || {}; Object.keys(d.def[s]).forEach(k => { m.def[s][k] = (m.def[s][k] || 0) + d.def[s][k]; }); });
       ['w', 'o'].forEach(t => { m.teamReb[t].o += d.teamReb[t].o; m.teamReb[t].d += d.teamReb[t].d; });
       possSum += rep.avgPoss; elSum += rep.elapsed;
       const T = rep.teams.w;
@@ -247,12 +291,12 @@
     return Object.assign(rep, {
       merged: m, games: gameLog.sort((a, b) => (a.date || '').localeCompare(b.date || '')), nGames: list.length,
       record: { w: finals.filter(g => g.result === 'W').length, l: finals.filter(g => g.result === 'L').length, t: finals.filter(g => g.result === 'T').length, inProgress: gameLog.length - finals.length },
-      defense: defSchemes(m),
+      defense: defSchemes(m), playerDef: playerDefByPhase(m, Object.values(rosterW)), lineupsDef: lineupsByPhase(m), matchups: lineupMatchups(m),
       schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) },
       touches: { ptW: E.touchSplits(m, 'pt', null, 'w'), ptO: E.touchSplits(m, 'pt', null, 'o'), revW: E.touchSplits(m, 'rev', null, 'w'), revO: E.touchSplits(m, 'rev', null, 'o') }
     });
   }
 
-  const api = { defSchemes, season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
+  const api = { playerDefByPhase, lineupsByPhase, lineupMatchups, defSchemes, season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
   if (typeof module !== 'undefined') module.exports = api; else root.HLA = api;
 })(typeof window !== 'undefined' ? window : globalThis);

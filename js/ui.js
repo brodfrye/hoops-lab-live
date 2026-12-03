@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.9.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -80,7 +80,21 @@
     const ev = S.events[S.events.length - 1]; if (!ev) return;
     await DB.del('events', ev.id); S.events.pop();
     if (ev.k === 'final') { S.game.status = 'live'; delete S.game.final; await DB.put('games', S.game); }
-    S.d = E.replay(S.game, S.events); S.mode = 'idle'; S.pend = {}; S.card = null; toast('Undid: ' + (lastText(ev) || ev.k)); render();
+    const txt = lastText(ev);
+    S.d = E.replay(S.game, S.events); S.card = null;
+    const nx = reopenPrompt(ev); S.mode = nx ? nx.mode : 'idle'; S.pend = nx ? nx.pend : {};
+    toast('Undid: ' + (txt || ev.k) + (nx ? ' · pick again' : '')); render();
+  }
+  /* after undoing a pick (rebound, assist, block, foul drawn, FT assist) go back to that same prompt so a new one can be chosen */
+  function reopenPrompt(ev) {
+    const prev = S.events[S.events.length - 1]; if (!prev || S.d.final) return null;
+    const shotBefore = () => { for (let i = S.events.length - 1; i >= 0; i--) { const e = S.events[i]; if (e.k === 'shot') return e; if (e.k !== 'sast' && e.k !== 'ast' && e.k !== 'ptype') return null; } return null; };
+    if (ev.k === 'reb') { if (['shot', 'ft', 'blk', 'boxout'].includes(prev.k) || (prev.k === 'ftast')) { const r = REB(); return { mode: r.mode, pend: {} }; } return null; }
+    if (ev.k === 'ast' || ev.k === 'sast') { const sh = shotBefore(); if (sh && sh.made) return { mode: 'assist', pend: { shooter: sh.pid, sastDone: ev.k === 'ast' && S.events.slice(S.events.indexOf(sh) + 1).some(e => e.k === 'sast') } }; return null; }
+    if (ev.k === 'blk') { if (prev.k === 'shot' && !prev.made) return { mode: 'blkWho', pend: { shooter: prev.pid } }; return null; }
+    if (ev.k === 'fdrawn') { const q = S.d.players[ev.pid]; if (q && prev.k === 'foul') return { mode: 'fdWho', pend: { victims: q.t } }; return null; }
+    if (ev.k === 'ftast') { if (prev.k === 'ft') { const missLast = prev.fts && prev.fts[prev.fts.length - 1] === 0; return { mode: 'ftAst', pend: { shooter: prev.pid, thenReb: missLast } }; } return null; }
+    return null;
   }
   async function deleteEvent(id) {
     const i = S.events.findIndex(e => e.id === id); if (i < 0) return;
@@ -306,10 +320,10 @@
     const c = (h, f, show) => ({ h, f, show: show || (v => (v == null ? '—' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(1)) : v)) });
     const pct = (h, f) => c(h, f, fmt.p);
     const base = [c('GP', p => p.gp), c('MIN', pg('min'))];
-    if (tab === 'pergame') return base.concat([c('PTS', pg('pts')), c('REB', pg('reb')), c('OREB', pg('oreb')), c('AST', pg('ast')), c('SCR AST', pg('sast')), c('FT AST', pg('ftast')), c('STL', pg('stl')), c('BLK', pg('blk')), c('TO', pg('to')), c('PF', pg('pf')), c('FD', pg('fd')), c('DEFL', p => (p.gp ? (p.defl + p.stl) / p.gp : null)), c('PRF', pg('prf')), c('+/-', p => p.pm, fmt.sg)]);
+    if (tab === 'pergame') return base.concat([c('PTS', pg('pts')), c('REB', pg('reb')), c('OREB', pg('oreb')), c('AST', pg('ast')), c('SCR AST', pg('sast')), c('FT AST', pg('ftast')), c('STL', pg('stl')), c('BLK', pg('blk')), c('TO', pg('to')), c('PF', pg('pf')), c('FD', pg('fd')), c('PRF', pg('prf')), c('+/-', p => p.pm, fmt.sg)]);
     if (tab === 'totals') return [c('GP', p => p.gp), c('MIN', p => p.min), c('PTS', p => p.pts), c('FG', p => p.fgm + '-' + p.fga), c('3PT', p => p.tpm + '-' + p.tpa), c('FT', p => p.ftm + '-' + p.fta), c('REB', p => p.reb), c('AST', p => p.ast), c('SCR AST', p => p.sast), c('FT AST', p => p.ftast), c('STL', p => p.stl), c('BLK', p => p.blk), c('TO', p => p.to), c('PF', p => p.pf), c('FD', p => p.fd), c('CHG', p => p.chg), c('+/-', p => p.pm, fmt.sg), c('PRF', p => p.prf)];
     if (tab === 'shooting') return base.concat([c('FG', p => p.fgm + '-' + p.fga), pct('FG%', p => (p.fga ? p.fgm / p.fga : null)), c('3PT', p => p.tpm + '-' + p.tpa), pct('3P%', p => (p.tpa ? p.tpm / p.tpa : null)), c('FT', p => p.ftm + '-' + p.fta), pct('FT%', p => (p.fta ? p.ftm / p.fta : null)), pct('eFG%', p => p.efg), pct('TS%', p => p.ts), pct('3PA rate', p => (p.fga ? p.tpa / p.fga : null)), c('FT rate', p => (p.fga ? p.fta / p.fga : null), fmt.n2), c('PPU', p => p.ppu, fmt.n2)]);
-    if (tab === 'advanced') return base.concat([c('USG%', p => p.usg, fmt.n1), c('TS%', p => p.ts, fmt.p), c('AST%', p => p.astPct, fmt.n1), c('TOV%', p => p.tovPct, fmt.n1), c('ORB%', p => p.orbPct, fmt.n1), c('DRB%', p => p.drbPct, fmt.n1), c('On ORtg', p => p.onOrtg, fmt.n1), c('On DRtg', p => p.onDrtg, fmt.n1), c('On-Off', p => p.onOff, fmt.sg), c('APM', p => (r.apm ? p.apm : null), fmt.sg), c('Chaos /100', p => p.chaosRate, fmt.n1), c('GmSc /G', p => (p.gp ? p.log.reduce((a, x) => a + (x.gmsc || 0), 0) / p.gp : null), fmt.n1)]);
+    if (tab === 'advanced') return base.concat([c('USG%', p => p.usg, fmt.n1), c('TS%', p => p.ts, fmt.p), c('AST%', p => p.astPct, fmt.n1), c('TOV%', p => p.tovPct, fmt.n1), c('ORB%', p => p.orbPct, fmt.n1), c('DRB%', p => p.drbPct, fmt.n1), c('On ORtg', p => p.onOrtg, fmt.n1), c('On DRtg', p => p.onDrtg, fmt.n1), c('On-Off', p => p.onOff, fmt.sg), c('APM', p => (r.apm ? p.apm : null), fmt.sg), c('GmSc /G', p => (p.gp ? p.log.reduce((a, x) => a + (x.gmsc || 0), 0) / p.gp : null), fmt.n1)]);
     return [];
   }
   function vSeason() {
@@ -328,11 +342,12 @@
       tile('Off / Def rating', fmt.n1(T.ortg) + ' <span class="muted" style="font-size:16px">/ ' + fmt.n1(T.drtg) + '</span>', 'net ' + fmt.sg(T.net) + ' per 100 poss') +
       tile('Pace', fmt.n1(r.pace), 'possessions per game') +
       tile('eFG%', fmt.p(T.efg) + ' <span class="muted" style="font-size:16px">/ ' + fmt.p(O.efg) + '</span>', 'TOV% ' + fmt.p(T.tovPct) + ' / ' + fmt.p(O.tovPct)) +
-      tile('Chaos Rate', fmt.n1(T.chaosRate), 'ORB% ' + fmt.p(T.orbPct) + ' / ' + fmt.p(O.orbPct)) + '</div>';
-    const tabs = [['pergame', 'Per game'], ['totals', 'Totals'], ['shooting', 'Shooting'], ['advanced', 'Advanced'], ['defense', 'Defense'], ['games', 'Game log']];
+      tile('ORB%', fmt.p(T.orbPct) + ' <span class="muted" style="font-size:16px">/ ' + fmt.p(O.orbPct) + '</span>', 'us / opponents · DRB% ' + fmt.p(O.orbPct == null ? null : 1 - O.orbPct)) + '</div>';
+    const tabs = [['pergame', 'Per game'], ['totals', 'Totals'], ['shooting', 'Shooting'], ['advanced', 'Advanced'], ['defense', 'Team defense'], ['defplayers', 'Defense by player'], ['games', 'Game log']];
     const tabBar = '<div class="row" style="gap:6px">' + tabs.map(([k, l]) => '<button class="btn sm" style="' + (S.seasonTab === k ? 'border:2px solid var(--ours);background:#3D2226' : '') + '" ' + A(() => { S.seasonTab = k; S.seasonSort = null; render(); }) + '>' + l + '</button>').join('') + '<span class="small muted" style="margin-left:auto">Tap a player for his game-by-game log · tap a column to sort</span></div>';
     let table;
     if (S.seasonTab === 'defense') table = defTable(r.defense);
+    else if (S.seasonTab === 'defplayers') table = playerDefTable(r.playerDef);
     else if (S.seasonTab === 'games') {
       table = '<table class="box"><thead><tr><th>Date</th><th>Opponent</th><th></th><th>Result</th><th>Score</th><th>Poss</th><th>ORtg</th><th>DRtg</th><th>eFG%</th><th>TOV%</th><th>ORB%</th><th>FT rate</th><th></th></tr></thead><tbody>' +
         r.games.map(gm => '<tr><td>' + esc(gm.date) + '</td><td>' + esc(gm.opp) + '</td><td>' + (gm.home ? 'H' : 'A') + '</td><td style="font-weight:800;color:' + (gm.result === 'W' ? '#3DD6A0' : gm.result === 'L' ? '#FF7A7A' : 'var(--amber)') + '">' + gm.result + '</td><td>' + gm.w + '–' + gm.o + '</td><td>' + gm.poss + '</td><td>' + fmt.n1(gm.ortg) + '</td><td>' + fmt.n1(gm.drtg) + '</td><td>' + fmt.p(gm.efg) + '</td><td>' + fmt.p(gm.tovPct) + '</td><td>' + fmt.p(gm.orbPct) + '</td><td>' + fmt.n2(gm.ftr) + '</td><td><button class="btn sm" ' + A(() => openGame(gm.gameId)) + '>Open</button></td></tr>').join('') + '</tbody></table>';
@@ -346,11 +361,19 @@
     const note = S.seasonTab === 'advanced' ? '<p class="small muted" style="margin:4px 0 0">— = not enough data yet (same minimums as the game report). APM ' + (r.apm ? 'uses ' + r.apm.poss + ' possessions across the season' : 'appears once the season has 100+ possessions') + '. Every number is recalculated from the saved games, so edits to any game show up here.</p>' : '';
     return head + '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:10px">' + tiles + tabBar + table + note + '</div>';
   }
+  /* each WHS player, one line per defense he played: what the opponent did while he was on the floor, plus his own defensive plays */
+  function playerDefTable(rows) {
+    if (!rows || !rows.length) return '<p class="muted">No opponent possessions yet.</p>';
+    const pc = v => (v == null ? '—' : (100 * v).toFixed(0) + '%'), n1 = v => (v == null ? '—' : v.toFixed(1));
+    return '<table class="box"><thead><tr><th>#</th><th>Player</th><th>Defense</th><th>Poss</th><th>Pts allowed</th><th>DRtg</th><th>Opp FG</th><th>Opp 3PT</th><th>DRB%</th><th>TO forced</th><th>2nd-ch pts</th><th>STL</th><th>BLK</th><th>CHG</th><th>PF</th></tr></thead><tbody>' +
+      rows.map(p => p.phases.map((z, i) => '<tr' + (i === 0 ? ' style="border-top:2px solid var(--line)"' : '') + '><td>' + (i ? '' : esc(p.num)) + '</td><td style="font-weight:700">' + (i ? '' : esc(p.name || '')) + '</td><td>' + esc(z.label) + '</td><td>' + z.poss + '</td><td>' + z.pts + '</td><td style="' + (z.poss < 10 ? 'color:var(--ink2)' : '') + '">' + n1(z.drtg) + '</td><td>' + z.fgm + '-' + z.fga + ' (' + pc(z.fgPct) + ')</td><td>' + z.tpm + '-' + z.tpa + '</td><td>' + pc(z.drbPct) + '</td><td>' + z.to + '</td><td>' + z.sc + '</td><td>' + z.stl + '</td><td>' + z.blk + '</td><td>' + z.chg + '</td><td>' + z.pf + '</td></tr>').join('')).join('') +
+      '</tbody></table><p class="small muted">On-floor numbers: everything the opponent did on possessions he was on the floor for, split by our defense. STL, BLK, CHG and PF are his own. DRtg = opponent points per 100 possessions; gray when under 10 possessions. Individual matchups (who guarded whom) are not tracked.</p>';
+  }
   function vSeasonPlayer(r) {
     const p = r.players.w.find(x => x.id === S.seasonPlayer); if (!p) { S.seasonPlayer = null; return ''; }
     const g = p.gp || 1, kv = (lab, v) => '<div class="sntile"><div class="lbl">' + lab + '</div><div style="font-family:var(--num);font-size:24px;font-weight:800">' + v + '</div></div>';
     const line = '<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:8px">' + kv('Games', p.gp) + kv('Min / game', (p.min / g).toFixed(1)) + kv('Pts / game', (p.pts / g).toFixed(1)) + kv('Reb / game', (p.reb / g).toFixed(1)) + kv('Ast / game', (p.ast / g).toFixed(1)) + kv('TS%', fmt.p(p.ts)) + kv('Usage', fmt.n1(p.usg)) + kv('PRF / game', (p.prf / g).toFixed(1)) +
-      kv('FG', p.fgm + '-' + p.fga) + kv('3PT', p.tpm + '-' + p.tpa) + kv('FT', p.ftm + '-' + p.fta) + kv('+/-', fmt.sg(p.pm)) + kv('On-Off', fmt.sg(p.onOff)) + kv('APM', r.apm ? fmt.sg(p.apm) : '—') + kv('Chaos /100', fmt.n1(p.chaosRate)) + kv('Screen ast', p.sast) + '</div>';
+      kv('FG', p.fgm + '-' + p.fga) + kv('3PT', p.tpm + '-' + p.tpa) + kv('FT', p.ftm + '-' + p.fta) + kv('+/-', fmt.sg(p.pm)) + kv('On-Off', fmt.sg(p.onOff)) + kv('APM', r.apm ? fmt.sg(p.apm) : '—') + kv('DRB%', fmt.n1(p.drbPct)) + kv('Screen ast', p.sast) + '</div>';
     const log = '<table class="box"><thead><tr><th>Date</th><th>Opp</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TO</th><th>PF</th><th>+/-</th><th>PRF</th><th>GmSc</th></tr></thead><tbody>' +
       p.log.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + (x.home ? 'vs ' : '@ ') + esc(x.opp) + '</td><td>' + x.min.toFixed(0) + '</td><td>' + x.pts + '</td><td>' + x.fgm + '-' + x.fga + '</td><td>' + x.tpm + '-' + x.tpa + '</td><td>' + x.ftm + '-' + x.fta + '</td><td>' + x.reb + '</td><td>' + x.ast + '</td><td>' + x.stl + '</td><td>' + x.blk + '</td><td>' + x.to + '</td><td>' + x.pf + '</td><td>' + fmt.sg(x.pm) + '</td><td>' + (x.prf == null ? '—' : x.prf) + '</td><td>' + (x.gmsc == null ? '—' : x.gmsc.toFixed(1)) + '</td></tr>').join('') + '</tbody></table>';
     return '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:10px"><div class="row"><h1 style="margin:0">#' + esc(p.num) + ' ' + esc(p.name || '') + '</h1><span class="muted">' + LEVEL_NAME[S.level] + ' · ' + esc(S.seasonSel) + '</span><button class="btn" style="margin-left:auto" ' + A(() => { S.seasonPlayer = null; render(); }) + '>← All players</button></div>' + line + '<h2 style="margin:6px 0 0">Game by game</h2>' + log + '</div>';
@@ -615,8 +638,8 @@
     const ctx = '<div class="panel bar ctx"><span class="lbl">Our D</span><span class="row" style="gap:4px">' + E.OUR_D.map(v => '<button class="chipd" style="' + (d.ourD === v ? 'border:2px solid ' + col('w') + ';background:#3D2226;font-weight:800' : '') + '" ' + A(() => { if (d.ourD !== v) add({ k: 'ourD', v }, { mode: S.mode, pend: S.pend }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
       playTypeBtns() +
       '<span class="lbl" style="margin-left:10px">Their D</span><span class="row" style="gap:4px">' + E.THEIR_D.map(v => '<button class="chipd" style="' + (d.theirD === v ? 'border:2px solid ' + col('o') + ';background:#1D3350;font-weight:800' : '') + '" ' + A(() => { if (d.theirD !== v) add({ k: 'theirD', v }, { mode: S.mode, pend: S.pend }); }) + '>' + esc(v) + '</button>').join('') + '</span>' +
-      (d.poss === 'o' && E.PRESS_FALLBACK[d.dph] && !d.final ? '<button class="btn" style="margin-left:auto;height:44px;padding:0 16px;border:none;background:var(--amber);color:#0E141B;font-weight:900;font-size:15px" ' + A(() => add({ k: 'pbrk' }, { mode: S.mode, pend: S.pend })) + '>' + esc(d.dph) + ' broken → ' + esc(E.PRESS_FALLBACK[d.dph]) + '</button>'
-        : '<span class="small muted" style="margin-left:auto">' + (d.poss === 'o' && !d.final ? 'Defending in ' + esc(d.dph) : DET() ? 'Tap a ' + esc(g.ours.short) + ' player for defense' : '') + '</span>') + '</div>';
+      (d.poss === 'o' && E.PRESS_FALLBACK[d.dph] && !d.final ? '<button class="btn" style="margin-left:auto;height:44px;padding:0 16px;border:none;background:var(--amber);color:#0E141B;font-weight:900;font-size:15px" ' + A(() => add({ k: 'pbrk' }, { mode: S.mode, pend: S.pend })) + '>' + esc(phLab(d.dph)) + ' broken → ' + (d.dph === '22 press' ? '23 Zone' : 'Man') + '</button>'
+        : '<span class="small muted" style="margin-left:auto">' + (d.poss === 'o' && !d.final ? 'Defending in ' + esc(phLab(d.dph)) : DET() ? 'Tap a ' + esc(g.ours.short) + ' player for defense' : '') + '</span>') + '</div>';
     const court = '<section class="court"><div class="courtbox"><svg viewBox="-25.5 -0.5 51 48" aria-hidden="true"><rect x="-25" y="0" width="50" height="47" fill="#18222C"/><rect x="-6" y="0" width="12" height="19" fill="#1E2B38"/><g fill="none" stroke="#46566A" stroke-width=".18"><rect x="-25" y="0" width="50" height="47"/><rect x="-6" y="0" width="12" height="19"/><path d="M-6 19A6 6 0 0 0 6 19"/><path d="M-19.75 0V5.25A19.75 19.75 0 0 0 19.75 5.25V0"/><path d="M-6 47A6 6 0 0 1 6 47"/><line x1="-3" y1="4" x2="3" y2="4" stroke-width=".35"/><circle cx="0" cy="5.25" r=".75"/></g></svg>' +
       '<button class="courtbtn" id="courtbtn" aria-label="Court: tap where the shot was taken"></button>' + marks + pop + '</div>' + touch + cpanel + rcard +
       '<span class="small muted" style="position:absolute;left:12px;top:10px">' + esc(tn(showT)) + ' shots · ' + (d.half === 1 ? '1st' : '2nd') + ' half · ● make ✕ miss · R offensive rebound</span>' + defMenu + banner + (m === 'idle' && !banner && !S.card ? '<span class="hint">Tap the spot to log a shot</span>' : '') + '</section>';
@@ -656,7 +679,7 @@
       const sh = d.shots.filter(x => x.t === 'w' && x.x != null);
       const looks = []; [['Open', true], ['Open', false], ['Contested', true], ['Contested', false]].forEach(([c, th]) => { const a = sh.filter(x => x.contest === c && x.three === th); if (a.length) looks.push([c + (th ? ' 3s' : ' 2s'), a.filter(x => x.made).length + '/' + a.length, c === 'Open' ? col('w') : 'var(--amber)']); });
       const cards = [
-        card('Our defense · by scheme', window.HLA.defSchemes(d).filter(r => r.poss).map(r => [r.scheme, (r.ppp == null ? '—' : r.ppp.toFixed(2)) + ' PPP · FG ' + r.fgm + '/' + r.fga + ' · TO ' + r.to + ' · OR ' + r.oreb]), 'Full table: Menu → Defensive breakdown'),
+        card('Our defense · by scheme', window.HLA.defSchemes(d).filter(r => r.poss).map(r => [r.label, (r.ppp == null ? '—' : r.ppp.toFixed(2)) + ' PPP · FG ' + r.fgm + '/' + r.fga + ' · TO ' + r.to + ' · OR ' + r.oreb]), 'Full table: Menu → Defensive breakdown'),
         card('Our offense vs their defense', E.THEIR_D.map(v => { const l = pl.filter(x => x.team === 'w' && x.theirD === v); return ['vs ' + v, l.length ? ppp(l) + ' · ' + l.length + ' poss' : '—']; }), 'Our points off their turnovers: ' + tw.ptsOffTO),
         card('On-ball (' + g.ours.short + ')', evalRows('ob'), teamEval('ob') || 'Tap a player to log · L/R = the way the driver went'),
         card('Closeouts (' + g.ours.short + ')', evalRows('co'), teamEval('co')),
@@ -698,28 +721,90 @@
     if (o === 'edit') return vEdit();
     if (o === 'defense') return '<div class="overlay"><div class="row"><h1>Our Defense</h1><span class="small muted">a press counts until it is broken, then the half-court defense takes over</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.defSchemes(d)) + '</div></div>';
     if (o === 'tosnap') return S.snapId ? vTimeout() : vSnap();
-    if (o === 'plays') {
-      const rows = d.log.slice().reverse().map(l => { const ev = S.events.find(e => e.id === l.id); return '<div class="listrow" style="padding:6px 10px"><span style="flex:1">' + esc(l.text) + (ev && ev.inserted ? ' <span class="small" style="color:var(--amber)">added later</span>' : '') + '</span>' +
-        (ev && EDITABLE[ev.k] ? '<button class="btn sm" ' + A(() => openEdit(ev.id)) + '>Edit</button>' : '') +
-        '<button class="btn sm" ' + A(() => startInsert(l.id)) + '>+ Add missed play after</button>' +
-        '<button class="btn sm warn" ' + A(() => confirmBox('Remove this play and recalculate? "' + l.text + '"', () => deleteEvent(l.id))) + '>Remove</button></div>'; }).join('');
-      return '<div class="overlay"><div class="row"><h1>All plays</h1><span class="small muted">Newest first · edit, add or remove a play and every stat recalculates</span>' + closeBtn() + '</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:6px">' + (rows || '<p class="muted">No plays yet</p>') + '</div></div>';
-    }
+    if (o === 'plays') return vPlays();
     return '';
   }
+  /* ---------- play list: half · team color · action · description, with filters and missing-rebound flags ---------- */
+  const ACT = { tip: 'Tip', ft: 'Free throws', reb: 'Rebound', to: 'Turnover', foul: 'Foul', fdrawn: 'Foul drawn', charge: 'Charge', ast: 'Assist', sast: 'Screen ast', ftast: 'FT assist', blk: 'Block', defl: 'Deflection', lb: 'Loose ball', ob: 'On-ball D', co: 'Closeout', boxout: 'Box-out', sub: 'Sub', timeout: 'Timeout', pt: 'Paint touch', rev: 'Reversal', ourD: 'Our D', theirD: 'Their D', pbrk: 'Press broken', held: 'Held ball', flip: 'Poss change', half: 'Halftime', final: 'Final', ptype: 'Tag' };
+  const ACT_GROUP = { shot: 'shots', ft: 'shots', reb: 'reb', to: 'to', held: 'to', foul: 'fouls', fdrawn: 'fouls', charge: 'fouls', ast: 'ast', sast: 'ast', ftast: 'ast', blk: 'def', defl: 'def', lb: 'def', ob: 'def', co: 'def', boxout: 'def', ourD: 'def', theirD: 'def', pbrk: 'def' };
+  function actLabel(ev, l) {
+    if (ev && ev.k === 'shot') return (ev.three ? '3PT' : '2PT') + ' ' + (ev.made ? 'make' : ev.blocked ? 'blocked' : 'miss');
+    if (ev && ev.k === 'ft') { const m = (ev.fts || []).filter(x => x).length; return 'FT ' + m + '/' + (ev.fts || []).length; }
+    return ACT[l.k] || l.k || '';
+  }
+  /* a missed shot or a missed last free throw needs a rebound before the next shot, turnover or free throw */
+  const PASS_THRU = { blk: 1, boxout: 1, sub: 1, timeout: 1, ptype: 1, ourD: 1, theirD: 1, defl: 1, pt: 1, rev: 1, ftast: 1, fdrawn: 1, pbrk: 1 };
+  function missingRebounds() {
+    const out = {}, evs = S.events;
+    for (let i = 0; i < evs.length - 1; i++) {
+      const e = evs[i];
+      const miss = (e.k === 'shot' && !e.made) || (e.k === 'ft' && !e.tech && e.fts && e.fts.length && e.fts[e.fts.length - 1] === 0);
+      if (!miss) continue;
+      let j = i + 1; while (j < evs.length && PASS_THRU[evs[j].k]) j++;
+      if (j >= evs.length) continue; // the live prompt is still open
+      const nk = evs[j].k;
+      if (['shot', 'to', 'ft', 'tip'].includes(nk)) out[e.id] = evs[j - 1].id; // insert the rebound right before that play
+    }
+    return out;
+  }
+  function vPlays() {
+    const d = S.d, f = S.playsF || (S.playsF = { team: 'all', half: 'all', grp: 'all', q: '' });
+    const miss = missingRebounds(), nMiss = Object.keys(miss).length;
+    const evById = {}; S.events.forEach(e => { evById[e.id] = e; });
+    const rows = d.log.filter(l => (f.team === 'all' || l.team === f.team) && (f.half === 'all' || String(l.half) === f.half) &&
+      (f.grp === 'all' || (f.grp === 'flag' ? miss[l.id] : (ACT_GROUP[l.k] || 'other') === f.grp))).slice().reverse();
+    const chip = (key, val, lab) => '<button class="chipd" style="' + (f[key] === val ? 'background:var(--ink);color:#0E141B;border-color:var(--ink)' : '') + '" ' + A(() => { f[key] = val; render(); }) + '>' + esc(lab) + '</button>';
+    const bar = '<div class="row" style="gap:6px;flex-wrap:wrap">' + chip('team', 'all', 'Both teams') + chip('team', 'w', S.game.ours.short) + chip('team', 'o', S.game.opp.short) + '<span style="width:10px"></span>' +
+      chip('half', 'all', 'Both halves') + chip('half', '1', '1st half') + chip('half', '2', '2nd half') + '</div>' +
+      '<div class="row" style="gap:6px;flex-wrap:wrap">' + chip('grp', 'all', 'All plays') + chip('grp', 'shots', 'Shots & FTs') + chip('grp', 'reb', 'Rebounds') + chip('grp', 'to', 'Turnovers') + chip('grp', 'fouls', 'Fouls') + chip('grp', 'ast', 'Assists') + chip('grp', 'def', 'Defense') + chip('grp', 'other', 'Subs & other') +
+      (nMiss ? '<button class="chipd" style="border-color:var(--amber);color:' + (f.grp === 'flag' ? '#0E141B;background:var(--amber)' : 'var(--amber)') + '" ' + A(() => { f.grp = f.grp === 'flag' ? 'all' : 'flag'; render(); }) + '>⚠ ' + nMiss + ' missing rebound' + (nMiss > 1 ? 's' : '') + '</button>' : '') + '</div>';
+    let lastHalf = null;
+    const html = rows.map(l => {
+      const ev = evById[l.id], t = l.team, c = t ? col(t) : '#46566A', hh = l.half || 1;
+      const head = hh !== lastHalf ? '<div class="lbl" style="margin:8px 2px 0">' + (hh === 1 ? '1st half' : '2nd half') + '</div>' : ''; lastHalf = hh;
+      const flag = miss[l.id];
+      return head + '<div class="listrow" style="padding:0;gap:0;overflow:hidden;min-height:52px' + (flag ? ';border-color:var(--amber)' : '') + '">' +
+        '<span style="align-self:stretch;width:8px;background:' + c + ';flex:none"></span>' +
+        '<span style="width:44px;flex:none;text-align:center;font-weight:800;font-size:13px;color:var(--ink2)">' + (hh === 1 ? '1H' : '2H') + '<br><span style="font-weight:600;font-size:11px">' + E.fmtClock(l.clock != null ? l.clock : 0) + '</span></span>' +
+        '<span style="width:62px;flex:none;font-weight:900;font-size:13px;color:' + (t ? c : 'var(--ink2)') + ';filter:brightness(1.35)">' + (t ? esc(tn(t)) : '—') + '</span>' +
+        '<span style="width:118px;flex:none;font-weight:800;font-size:15px">' + esc(actLabel(ev, l)) + '</span>' +
+        '<span style="flex:1;min-width:0;font-size:14px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(l.text) + (ev && ev.inserted ? ' <span style="color:var(--amber)">· added later</span>' : '') + (flag ? ' <span style="color:var(--amber);font-weight:800">· no rebound</span>' : '') + '</span>' +
+        '<span style="flex:none;font-size:13px;color:var(--ink2);width:56px;text-align:right">' + (l.score ? l.score.w + '–' + l.score.o : '') + '</span>' +
+        '<span class="row" style="gap:4px;flex:none;padding:0 6px 0 10px">' +
+        (flag ? '<button class="btn sm" style="background:var(--amber);color:#0E141B;border:none" ' + A(() => addMissingReb(flag)) + '>+ Rebound</button>' : '') +
+        (ev && EDITABLE[ev.k] ? '<button class="btn sm" ' + A(() => openEdit(ev.id)) + '>Edit</button>' : '') +
+        '<button class="btn sm" title="Add a missed play after this one" ' + A(() => startInsert(l.id)) + '>+ After</button>' +
+        '<button class="btn sm warn" aria-label="Remove" ' + A(() => confirmBox('Remove this play and recalculate? "' + l.text + '"', () => deleteEvent(l.id))) + '>✕</button></span></div>';
+    }).join('');
+    return '<div class="overlay"><div class="row"><h1>All plays</h1><span class="small muted">Newest first · ' + rows.length + ' shown · edit, add or remove and every stat recalculates</span>' + closeBtn() + '</div>' + bar +
+      '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:5px">' + (html || '<p class="muted">No plays match these filters</p>') + '</div></div>';
+  }
+  function addMissingReb(afterId) { startInsert(afterId); if (!S.insert) return; const r = REB(); S.mode = r.mode; S.pend = {}; render(); toast('Pick the rebounder · then tap Done'); }
   /* ---------- defense by scheme: one table for the live overlay and the season screen ---------- */
+  const phLab = k => { const f = E.PHASES.find(x => x[0] === k); return f ? f[1] : String(k); };
   const sName = v => String(v).replace(/\b[a-z]/g, c => c.toUpperCase());
   function defTable(rows) {
     const used = rows.filter(r => r.poss || r.fga || r.to);
     if (!used.length) return '<p class="muted">No opponent possessions yet.</p>';
     const f1 = v => (v == null ? '—' : v.toFixed(2)), pc = v => (v == null ? '—' : (100 * v).toFixed(0) + '%');
-    const cols = [['Possessions', r => r.poss, null], ['Points allowed', r => r.pts, null], ['Pts / poss', r => f1(r.ppp), r => r.ppp, 'low'], ['Opp FG', r => r.fgm + '-' + r.fga, null], ['Opp FG%', r => pc(r.fgPct), r => r.fgPct, 'low'], ['Opp 2PT', r => r.twoM + '-' + r.twoA + ' (' + pc(r.twoPct) + ')', null], ['Opp 3PT', r => r.tpm + '-' + r.tpa + ' (' + pc(r.tpPct) + ')', null], ['Opp eFG%', r => pc(r.efg), r => r.efg, 'low'],
-      ['Off. rebounds allowed', r => r.oreb + (r.oreb + r.dreb ? ' (' + pc(r.orbPct) + ')' : ''), r => r.orbPct, 'low'], ['2nd-chance pts', r => r.sc, null], ['Turnovers forced', r => r.to + (r.stl ? ' (' + r.stl + ' stl)' : ''), null], ['TO per poss', r => pc(r.toPct), r => r.toPct, 'high'], ['Fouls', r => r.pf, null], ['Shooting fouls', r => r.spf, null], ['Fouls per 10 poss', r => (r.pfPer10 == null ? '—' : r.pfPer10.toFixed(1)), r => r.pfPer10, 'low'], ['Opp FT', r => r.ftm + '-' + r.fta, null], ['Press broken', r => (r.press ? r.broken + ' of ' + r.faced + ' (' + pc(r.breakPct) + ')' : '—'), r => (r.press ? r.breakPct : null), 'low']];
+    const anyPress = used.some(r => r.press), anyBlob = used.some(r => r.blobPoss);
+    const sec = t => ['§', t];
+    const cols = [sec('Results'),
+      ['Possessions', r => r.poss, null], ['Points allowed', r => r.pts, null], ['Pts / poss', r => f1(r.ppp), r => r.ppp, 'low'],
+      ['Opp FG', r => r.fgm + '-' + r.fga + ' (' + pc(r.fgPct) + ')', r => r.fgPct, 'low'], ['Opp 2PT', r => r.twoM + '-' + r.twoA + ' (' + pc(r.twoPct) + ')', null], ['Opp 3PT', r => r.tpm + '-' + r.tpa + ' (' + pc(r.tpPct) + ')', null], ['Opp eFG%', r => pc(r.efg), r => r.efg, 'low'],
+      ['Turnovers forced', r => r.to + (r.stl ? ' (' + r.stl + ' stl)' : ''), null], ['TO per poss', r => pc(r.toPct), r => r.toPct, 'high'],
+      ['Fouls (shooting)', r => r.pf + ' (' + r.spf + ')', null], ['Fouls per 10 poss', r => (r.pfPer10 == null ? '—' : r.pfPer10.toFixed(1)), r => r.pfPer10, 'low'], ['Opp FT', r => r.ftm + '-' + r.fta, null],
+      sec('Rebounding & second chances'),
+      ['Our DRB%', r => pc(r.drbPct), r => r.drbPct, 'high'], ['Off. rebounds allowed', r => r.oreb, null], ['  after missed 2', r => r.oreb2, null], ['  after missed 3', r => r.oreb3, null], ['  after missed FT', r => r.orebFt, null],
+      ['2nd-chance opps', r => r.scOpp, null], ['2nd-chance FG', r => r.scFgm + '-' + r.scFga + (r.scFga ? ' (' + pc(r.scFgPct) + ')' : ''), null], ['2nd-chance pts', r => r.sc, r => r.sc, 'low'], ['% of pts on 2nd chances', r => pc(r.scShare), r => r.scShare, 'low']]
+      .concat(anyPress ? [sec('Press'), ['Possessions faced', r => (r.press ? r.faced : '—'), null], ['Turnover before half court', r => (r.press ? r.pressTO + ' (' + pc(r.pressTOPct) + ')' : '—'), r => (r.press ? r.pressTOPct : null), 'high'], ['Broken (crossed half court)', r => (r.press ? r.broken + ' (' + pc(r.breakPct) + ')' : '—'), r => (r.press ? r.breakPct : null), 'low']] : [])
+      .concat(anyBlob ? [sec('Baseline out of bounds (BLOB)'), ['BLOB possessions', r => r.blobPoss, null], ['BLOB points (pts / poss)', r => r.blobPoss ? r.blobPts + ' (' + f1(r.blobPpp) + ')' : '—', null]] : []);
     const best = {};
-    cols.forEach(([h, , val, dir]) => { if (!val) return; const v = used.filter(r => r.poss >= 5).map(val).filter(x => x != null); if (v.length > 1) best[h] = dir === 'low' ? Math.min(...v) : Math.max(...v); });
-    return '<table class="box"><thead><tr><th>Our Defense</th>' + used.map(r => '<th style="font-size:14px">' + esc(sName(r.scheme)) + (r.press ? ' → ' + esc(sName(r.fallback)) : '') + '</th>').join('') + '</tr></thead><tbody>' +
-      cols.map(([h, f, val]) => '<tr><td style="font-weight:700">' + h + '</td>' + used.map(r => { const isBest = val && best[h] != null && r.poss >= 5 && val(r) === best[h]; return '<td style="' + (isBest ? 'color:#3DD6A0;font-weight:800' : '') + '">' + f(r) + '</td>'; }).join('') + '</tr>').join('') +
-      '</tbody></table><p class="small muted">Green = best among defenses with 5+ possessions. A broken press possession counts for the press until the break and for the half-court defense after it.</p>';
+    cols.forEach(([h, , val, dir]) => { if (!val || h === '§') return; const v = used.filter(r => r.poss >= 5).map(val).filter(x => x != null); if (v.length > 1) best[h] = dir === 'low' ? Math.min(...v) : Math.max(...v); });
+    return '<table class="box"><thead><tr><th>Our Defense</th>' + used.map(r => '<th style="font-size:14px">' + esc(r.label) + '</th>').join('') + '</tr></thead><tbody>' +
+      cols.map(([h, f, val]) => h === '§' ? '<tr><td colspan="' + (used.length + 1) + '" class="lbl" style="padding-top:12px">' + esc(f) + '</td></tr>' :
+        '<tr><td style="font-weight:700' + (h.startsWith('  ') ? ';padding-left:22px;font-weight:600' : '') + '">' + esc(h.trim()) + '</td>' + used.map(r => { const isBest = val && best[h] != null && r.poss >= 5 && val(r) === best[h]; return '<td style="' + (isBest ? 'color:#3DD6A0;font-weight:800' : '') + '">' + f(r) + '</td>'; }).join('') + '</tr>').join('') +
+      '</tbody></table><p class="small muted">Green = best among defenses with 5+ possessions. 22 → 23 Zone is the possession after the press is broken (its own defense, not 23 Zone). Opponent fast breaks count as Transition D. A press possession is "broken" when the opponent crosses half court; a turnover or steal before that is a press win.</p>';
   }
   /* ---------- timeout screen: countdown, score, and the stretch since the last stoppage ---------- */
   function stretchStats(endIdx, inclusive) {
@@ -896,6 +981,6 @@
   let wake = null;
   async function keepAwake() { try { if (S.view === 'live' && navigator.wakeLock && document.visibilityState === 'visible' && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) { wake = null; } }
   document.addEventListener('visibilitychange', keepAwake); document.addEventListener('click', keepAwake);
-  window.HLUI = { S, render };
+  window.HLUI = { S, render, openGame };
   boot();
 })();
