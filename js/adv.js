@@ -115,9 +115,9 @@
 
   /* defensive breakdown by scheme (WHS defense). Stats are charged to the phase active when they happened:
      a press possession that gets broken counts for the press until the break and for the fallback after it. */
-  function defRow(key, label, z) {
+  function defRow(key, label, z, side) {
     const g = k => z[k] || 0, fgm = g('fgm'), fga = g('fga'), tpm = g('tpm'), tpa = g('tpa'), poss = g('poss'), pts = g('pts');
-    return { scheme: key, label, press: !!E.PRESS_FALLBACK[key], poss, pts, ppp: div(pts, poss),
+    return { scheme: key, label, press: !!(side === 'w' ? E.OPP_FALLBACK : E.PRESS_FALLBACK)[key], poss, pts, ppp: div(pts, poss),
       fgm, fga, fgPct: div(fgm, fga), twoM: fgm - tpm, twoA: fga - tpa, twoPct: div(fgm - tpm, fga - tpa), tpm, tpa, tpPct: div(tpm, tpa), efg: fga ? (fgm + 0.5 * tpm) / fga : null,
       tpaRate: div(tpa, fga), ftm: g('ftm'), fta: g('fta'), ftRate: div(g('fta'), fga),
       oreb: g('oreb'), oreb2: g('oreb2'), oreb3: g('oreb3'), orebFt: g('orebFt'), dreb: g('dreb'), orbPct: div(g('oreb'), g('oreb') + g('dreb')), drbPct: div(g('dreb'), g('oreb') + g('dreb')),
@@ -130,6 +130,19 @@
   function defSchemes(d) {
     const agg = E.defAgg(d);
     return E.PHASES.map(([k, label]) => defRow(k, label, agg[k] || {}));
+  }
+  /* our offense against each opponent defense (Man, Man Press, Man Press → Man, Zone, Zone Press, ...): same fields as defSchemes,
+     seen from our side — oreb/orbPct are OUR offensive rebounds, faced/broken/pressTO = their press against us */
+  function offSchemes(d) {
+    const agg = E.defAgg(d, 'w');
+    return E.THEIR_PHASES.map(([k, label]) => defRow(k, label, agg[k] || {}, 'w'));
+  }
+  /* how their defense changed: every switch (half, clock, score) and possessions in each defense by half */
+  function theirDFlow(d) {
+    const changes = (d.log || []).filter(l => l.k === 'theirD').map(l => ({ half: l.half, clock: l.clock, w: l.score.w, o: l.score.o, v: l.text.replace(/^Their D: /, '') }));
+    const byHalf = {};
+    E.defPossList(d, 'w').forEach(x => { const k = E.normPlay(x.play) === 'FB' ? 'Transition' : (x.dStart || 'Man'); const r = byHalf[k] || (byHalf[k] = { 1: 0, 2: 0 }); r[x.half > 1 ? 2 : 1]++; });
+    return { changes, byHalf };
   }
   /* each WHS player's defense, split by phase (possessions he was on the floor for) */
   function playerDefByPhase(d, roster) {
@@ -291,12 +304,12 @@
     return Object.assign(rep, {
       merged: m, games: gameLog.sort((a, b) => (a.date || '').localeCompare(b.date || '')), nGames: list.length,
       record: { w: finals.filter(g => g.result === 'W').length, l: finals.filter(g => g.result === 'L').length, t: finals.filter(g => g.result === 'T').length, inProgress: gameLog.length - finals.length },
-      defense: defSchemes(m), playerDef: playerDefByPhase(m, Object.values(rosterW)), lineupsDef: lineupsByPhase(m), matchups: lineupMatchups(m),
+      defense: defSchemes(m), offense: offSchemes(m), playerDef: playerDefByPhase(m, Object.values(rosterW)), lineupsDef: lineupsByPhase(m), matchups: lineupMatchups(m),
       schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) },
       touches: { ptW: E.touchSplits(m, 'pt', null, 'w'), ptO: E.touchSplits(m, 'pt', null, 'o'), revW: E.touchSplits(m, 'rev', null, 'w'), revO: E.touchSplits(m, 'rev', null, 'o') }
     });
   }
 
-  const api = { playerDefByPhase, lineupsByPhase, lineupMatchups, defSchemes, season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
+  const api = { offSchemes, theirDFlow, playerDefByPhase, lineupsByPhase, lineupMatchups, defSchemes, season, report, team, players, lineups, apm, shotProfile, elapsedSec, MIN, solve };
   if (typeof module !== 'undefined') module.exports = api; else root.HLA = api;
 })(typeof window !== 'undefined' ? window : globalThis);

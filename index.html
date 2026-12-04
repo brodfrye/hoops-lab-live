@@ -38,6 +38,7 @@ h2{font-size:13px;letter-spacing:.06em;color:var(--ink2);text-transform:uppercas
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .scroll{overflow:auto;-webkit-overflow-scrolling:touch}
+.rvcol>*{flex:none}
 input[type=text],input[type=date],select,textarea{height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);font-size:16px}
 textarea{height:auto;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:15px;line-height:1.5;resize:vertical}
 /* live screen */
@@ -45,7 +46,8 @@ textarea{height:auto;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;
 .score{font-family:var(--num);font-size:42px;font-weight:700;min-width:46px;text-align:center}
 .sw{width:6px;height:36px;border-radius:3px}
 .sep{width:1px;height:34px;background:var(--line)}
-.ctx{height:50px;flex:none;background:var(--s0)}
+.ctx{height:50px;flex:none;background:var(--s0);gap:8px;padding:0 10px}
+.ctx .row{flex-wrap:nowrap}.ctx .lbl{white-space:nowrap}
 .chipd{height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);font-weight:600;font-size:13px}
 .main{flex:1;min-height:0;display:flex;gap:12px}
 .col{width:200px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0}

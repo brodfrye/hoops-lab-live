@@ -14,7 +14,10 @@
      is Transition D as a whole. */
   const PRESS_FALLBACK = { '22 press': '22→23', '90 press': '90→Man' };
   const PHASES = [['Man', 'Man'], ['23 zone', '23 Zone'], ['22 press', '22 Press'], ['22→23', '22 → 23 Zone'], ['90 press', '90 Press'], ['90→Man', '90 → Man'], ['Transition', 'Transition D']];
-  const THEIR_D = ['Man', 'Zone', 'Press'];
+  const THEIR_D = ['Man', 'Man Press', 'Zone', 'Zone Press'];
+  /* opponent defense, as our offense sees it: a press possession switches to its half-court defense when we break it */
+  const OPP_FALLBACK = { 'Man Press': 'Man Press→Man', 'Zone Press': 'Zone Press→Zone' };
+  const OPP_PHASES = [['Man', 'Man'], ['Man Press', 'Man Press'], ['Man Press→Man', 'Man Press → Man'], ['Zone', 'Zone'], ['Zone Press', 'Zone Press'], ['Zone Press→Zone', 'Zone Press → Zone'], ['Press', 'Press (older games)'], ['Transition', 'Transition O']];
   const TO_TYPES = [['Stolen dribble', 'steal'], ['Bad pass', 'pass'], ['Travel', 'dead'], ['Offensive foul', 'off'], ['Out of bounds', 'dead'], ['Violation', 'dead'], ['Other', 'dead']];
   const FOUL_TYPES = ['Shooting', 'Common', 'Offensive / charge', 'Loose ball', 'Technical', 'Intentional / flagrant'];
   const OB_RESULTS = [['Good', 'good'], ['Forced pickup', 'fpu'], ['Beat left', 'bl'], ['Beat right', 'br'], ['Straight line', 'sl']];
@@ -65,7 +68,7 @@
     const d = { rules: R, score: { w: 0, o: 0 }, halfScore: [], half: 1, tf: { w: 0, o: 0 }, tos: { w: R.timeouts.slice(), o: R.timeouts.slice() },
       poss: 'w', ourD: 'Man', theirD: 'Man', players, on: { w: game.starters.w.slice(), o: game.starters.o.slice() },
       shots: [], rebs: [], log: [], possList: [], curPts: 0, cur: blankPoss(), toList: [], teamReb: { w: { o: 0, d: 0 }, o: { o: 0, d: 0 } }, arrow: null, lastShot: null, benchT: { w: 0, o: 0 },
-      evals: [], lastClock: R.periodSec, final: false, tipped: false, dph: 'Man', def: {} };
+      evals: [], lastClock: R.periodSec, final: false, tipped: false, dph: 'Man', oph: 'Man' };
     ['w', 'o'].forEach(t => { sortOn(d, t); d.on[t].forEach(id => { if (players[id]) players[id].since = R.periodSec; }); });
     return d;
   }
@@ -73,26 +76,34 @@
   const ftList = ev => (Array.isArray(ev.fts) ? ev.fts : Array.isArray(ev.seq) ? ev.seq : []);
   /* value of the basket an assist or screen assist created */
   const shotVal = d => (d.lastShot && d.lastShot.made ? (d.lastShot.three ? 3 : 2) : 0);
-  function blankPoss() { return { pt: 0, rev: 0, play: null, oreb: 0, scPts: 0, ato: null, segs: {}, dStart: null, broken: false, acts: 0 }; }
+  function blankPoss() { return { pt: 0, rev: 0, play: null, oreb: 0, scPts: 0, ato: null, segs: {}, dStart: null, broken: false, acts: 0, evIds: [] }; }
   /* ---- defensive phases: every opponent possession starts in the defense selected in Our D; "press broken"
      switches the rest of that possession to the half-court fallback. Each stat is charged to the phase active
      when it happened. ---- */
   const blankDef = () => ({ pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, oreb: 0, oreb2: 0, oreb3: 0, orebFt: 0, dreb: 0, to: 0, stl: 0, pf: 0, spf: 0, sc: 0, scOpp: 0, scFga: 0, scFgm: 0, pl: {} });
   /* the defensive segment a stat belongs to: the opponent possession in progress, or the one that just ended (an and-one foul) */
-  function segOf(d, s) {
-    let c = d.poss === 'o' ? d.cur : null;
-    if (!c) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === 'o') c = lp; }
+  function segOf(d, s, t) {
+    t = t || 'o';
+    let c = d.poss === t ? d.cur : null;
+    if (!c) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === t) c = lp; }
     if (!c) return blankDef();
     c.segs = c.segs || {}; return c.segs[s] || (c.segs[s] = blankDef());
   }
   const segPl = (z, pid) => z.pl[pid] || (z.pl[pid] = { pf: 0, blk: 0, stl: 0, chg: 0, defl: 0, lb: 0 });
-  function markPhase(d, s) { if (d.poss === 'o') segOf(d, s); }
-  function startDefPoss(d) { if (d.poss !== 'o') return; d.dph = d.ourD; d.cur.dStart = d.ourD; markPhase(d, d.ourD); }
+  /* the segment of team t's possession, in the defense being played against it (our D for 'o', their D for 'w') */
+  const segT = (d, t) => segOf(d, t === 'o' ? d.dph : d.oph, t);
+  function markPhase(d, s, t) { t = t || 'o'; if (d.poss === t) segOf(d, s, t); }
+  function startDefPoss(d) {
+    if (d.poss === 'o') { d.dph = d.ourD; d.cur.dStart = d.ourD; markPhase(d, d.ourD); }
+    else { d.oph = d.theirD; d.cur.dStart = d.theirD; markPhase(d, d.theirD, 'w'); }
+  }
+  /* a defense tapped before anything has happened in the possession is the defense that possession started in */
+  function freshStart(d, t, v) { if (d.poss === t && !d.cur.acts && !d.curPts) { d.cur.segs = {}; d.cur.dStart = v; d.cur.broken = false; } }
   function countDefPoss() { /* defensive possessions are counted from the possession list (defAgg) */ }
 
   /* on-court list is always kept in jersey order, whatever order players came in */
   function sortOn(d, t) { d.on[t] = d.on[t].filter(id => d.players[id]).sort((a, b) => byNum(d.players[a], d.players[b])); }
-  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.poss === 'o' ? d.dph : d.ourD, dStart: c.dStart, broken: c.broken, segs: c.segs, acts: c.acts, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts, ato: c.ato, onW: d.on.w.slice(), onO: d.on.o.slice() }; }
+  function possRec(d, how) { const c = d.cur; return { team: d.poss, pts: d.curPts, ourD: d.poss === 'o' ? d.dph : d.ourD, dStart: c.dStart, broken: c.broken, segs: c.segs, acts: c.acts, evIds: c.evIds, theirD: d.theirD, half: d.half, how, pt: c.pt, rev: c.rev, play: c.play, oreb: c.oreb, scPts: c.scPts, ato: c.ato, onW: d.on.w.slice(), onO: d.on.o.slice() }; }
   const tname = (d, t, game) => (t === 'w' ? (game ? game.ours.short : 'WHS') : (game ? game.opp.short : 'OPP'));
 
   function endPoss(d, how) {
@@ -100,7 +111,7 @@
     d.poss = other(d.poss); d.curPts = 0; d.cur = blankPoss(); d.lastShot = null; startDefPoss(d);
     if (d.atoPending === d.poss) { d.cur.ato = d.poss; d.atoPending = null; }
   }
-  function addPts(d, team, n) { d.score[team] += n; d.on[team].forEach(id => { if (d.players[id]) d.players[id].pm += n; }); d.on[other(team)].forEach(id => { if (d.players[id]) d.players[id].pm -= n; }); if (team === d.poss) { d.curPts += n; if (d.cur.oreb) d.cur.scPts += n; if (team === 'o') { const z = segOf(d, d.dph); z.pts += n; if (d.cur.oreb) z.sc += n; } } }
+  function addPts(d, team, n) { d.score[team] += n; d.on[team].forEach(id => { if (d.players[id]) d.players[id].pm += n; }); d.on[other(team)].forEach(id => { if (d.players[id]) d.players[id].pm -= n; }); if (team === d.poss) { d.curPts += n; if (d.cur.oreb) d.cur.scPts += n; const z = segT(d, team); z.pts += n; if (d.cur.oreb) z.sc += n; } }
   function tag(p) { return '#' + p.num + ' ' + p.name; }
   function closeStints(d, atSec) {
     Object.values(d.players).forEach(p => { if (p.since != null) { p.secs += Math.max(0, p.since - atSec); p.since = null; } });
@@ -116,19 +127,20 @@
       d.log.push({ id: ev.id, text, half: d.half, team, k: ev.k, clock: d.lastClock, score: { w: d.score.w, o: d.score.o } });
     };
     if (ev.gt != null) { const s = parseClock(ev.gt); if (s != null) d.lastClock = s; }
+    const c0 = d.cur; let owner = null;
     switch (ev.k) {
       case 'tip': d.poss = ev.team; d.cur = blankPoss(); startDefPoss(d); d.arrow = other(ev.team); d.tipped = true; say('Opening tip · ' + T(ev.team) + ' · arrow to ' + T(other(ev.team))); break;
       case 'shot': {
         const q = P(ev.pid); if (!q) break;
         if (q.t !== d.poss) endPoss(d, 'gap'); // a play added later can leave the ball with the wrong team; the shooter's team must have it
         q.fga++; if (ev.three) q.tpa++; q.recent.push(ev.made ? 1 : 0); d.cur.acts++;
-        if (q.t === 'o') { const z = segOf(d, d.dph); z.fga++; if (ev.three) z.tpa++; if (ev.made) { z.fgm++; if (ev.three) z.tpm++; } if (d.cur.oreb) { z.scFga++; if (ev.made) z.scFgm++; } }
+        const zs = segT(d, q.t); zs.fga++; if (ev.three) zs.tpa++; if (ev.made) { zs.fgm++; if (ev.three) zs.tpm++; } if (d.cur.oreb) { zs.scFga++; if (ev.made) zs.scFgm++; }
         if (!ev.made) d.lastMiss = ev.three ? '3' : '2';
         d.shots.push({ possN: d.possList.length, id: ev.id, t: q.t, x: ev.x, y: ev.y, made: !!ev.made, pid: ev.pid, half: d.half, contest: ev.contest || null, blocked: !!ev.blocked, three: !!ev.three, ourD: d.ourD, theirD: d.theirD, play: normPlay(ev.play) || (q.t === d.poss ? d.cur.play : null), cre: ev.cre || null, second: d.cur.oreb > 0 && q.t === d.poss });
         if (normPlay(ev.play) && q.t === d.poss && !d.cur.play) d.cur.play = normPlay(ev.play);
         say(tag(q) + ' · ' + (ev.three ? '3PT' : '2PT') + ' ' + (ev.made ? 'make' : ev.blocked ? 'blocked' : 'miss') + (ev.contest ? ' · ' + ev.contest.toLowerCase() : '') + (ev.cre ? ' · ' + (ev.cre === 'CS' ? 'C&S' : 'OTD') : '') + (ev.play ? ' · ' + ev.play : '') + (ev.x == null ? ' (no spot)' : ''));
         if (ev.made) { d.on[q.t].forEach(id => { if (d.players[id]) d.players[id].onFgm++; }); q.fgm++; if (ev.three) q.tpm++; const v = ev.three ? 3 : 2; q.pts += v; addPts(d, q.t, v); endPoss(d, 'made'); d.lastShot = { id: ev.id, pid: ev.pid, made: true, three: !!ev.three, team: q.t }; }
-        else d.lastShot = { pid: ev.pid, made: false, three: !!ev.three, team: q.t, shotId: ev.id, open: true };
+        else d.lastShot = { pid: ev.pid, made: false, three: !!ev.three, team: q.t, shotId: ev.id, open: true, z: zs, sc: d.cur.oreb > 0 };
         break;
       }
       case 'ast': { const q = P(ev.pid); if (q) { q.ast++; q.astPts += shotVal(d); say('Assist ' + tag(q)); } break; }
@@ -136,7 +148,7 @@
       case 'blk': { const q = P(ev.pid); if (q) { q.blk++; if (q.t === 'w' && d.poss === 'o') segPl(segOf(d, d.dph), q.id).blk++; say(tag(q) + ' · block'); } break; }
       case 'reb': {
         const off = ev.team === d.poss; d.cur.acts++;
-        if (d.poss === 'o') { const z = segOf(d, d.dph); if (off) { z.oreb++; z.scOpp++; z[{ 2: 'oreb2', 3: 'oreb3', ft: 'orebFt' }[d.lastMiss || '2']]++; } else z.dreb++; }
+        { const z = segT(d, d.poss); if (off) { z.oreb++; z.scOpp++; z[{ 2: 'oreb2', 3: 'oreb3', ft: 'orebFt' }[d.lastMiss || '2']]++; } else z.dreb++; }
         d.on[d.poss].forEach(id => { if (d.players[id]) d.players[id].orebOpp++; }); d.on[other(d.poss)].forEach(id => { if (d.players[id]) d.players[id].drebOpp++; });
         if (!ev.pid) d.teamReb[ev.team][off ? 'o' : 'd']++;
         if (ev.pid) { const q = P(ev.pid); q.reb++; if (off) q.oreb++; say(tag(q) + ' · ' + (off ? 'O-reb' : 'D-reb')); }
@@ -149,7 +161,7 @@
       }
       case 'boxout': { const q = P(ev.pid); if (q) { q.boxmiss++; say(tag(q) + ' · missed box-out'); } break; }
       case 'to': {
-        const q = P(ev.pid); if (!q) break; if (q.t !== d.poss) endPoss(d, 'gap'); q.to++; d.cur.acts++; if (q.t === 'o') { const z = segOf(d, d.dph); z.to++; if (ev.stealer && ev.stealer !== 'team' && P(ev.stealer)) { z.stl++; segPl(z, ev.stealer).stl++; } } d.toList.push({ t: q.t, ty: ev.ty, steal: !!(ev.stealer && ev.stealer !== 'team' && P(ev.stealer)), off: false });
+        const q = P(ev.pid); if (!q) break; if (q.t !== d.poss) endPoss(d, 'gap'); q.to++; d.cur.acts++; { const z = segT(d, q.t); z.to++; if (ev.stealer && ev.stealer !== 'team' && P(ev.stealer)) { z.stl++; if (q.t === 'o') segPl(z, ev.stealer).stl++; } } d.toList.push({ half: d.half, t: q.t, ty: ev.ty, steal: !!(ev.stealer && ev.stealer !== 'team' && P(ev.stealer)), off: false });
         let txt = tag(q) + ' · TO (' + ev.ty.toLowerCase() + ')';
         if (ev.stealer && ev.stealer !== 'team') { const s = P(ev.stealer); if (s) { s.stl++; txt += ' · steal ' + tag(s); } }
         say(txt); endPoss(d, 'TO');
@@ -158,12 +170,13 @@
       case 'foul': {
         const team = ev.team, offensive = ev.ty === 'Offensive / charge' || (ev.ty === 'Common' && team === d.poss);
         d.tf[team]++; d.cur.acts++;
-        const defending = d.poss === 'o' || (d.lastShot && d.lastShot.made && d.lastShot.team === 'o');
-        if (defending) { const z = segOf(d, d.dph); if (team === 'w' && !ev.bench) { z.pf++; if (ev.ty === 'Shooting') z.spf++; if (ev.pid) segPl(z, ev.pid).pf++; } if (team === 'o' && offensive && ev.pid) z.to++; }
+        // the offense this foul belongs to: the team with the ball, or the team that just scored (and-one)
+        const offT = d.poss === 'o' || (d.lastShot && d.lastShot.made && d.lastShot.team === 'o') ? 'o' : (ev.ty === 'Shooting' && d.lastShot && d.lastShot.made && d.lastShot.team === 'w') ? 'w' : d.poss;
+        { const z = segT(d, offT); if (team !== offT && !ev.bench) { z.pf++; if (ev.ty === 'Shooting') z.spf++; if (ev.pid && team === 'w') segPl(z, ev.pid).pf++; } if (team === offT && offensive && ev.pid) z.to++; }
         let who = T(team) + (ev.bench ? ' bench / coach' : ' team');
         if (ev.bench) d.benchT[team]++;
         if (ev.pid) { const q = P(ev.pid); q.pf++; who = tag(q); if (offensive) q.to++; }
-        if (offensive && ev.pid) d.toList.push({ t: team, ty: 'Offensive foul', steal: false, off: true });
+        if (offensive && ev.pid) d.toList.push({ half: d.half, t: team, ty: 'Offensive foul', steal: false, off: true });
         const nf = d.tf[team];
         const bonusTxt = !offensive && !ev.bench && ['Common', 'Loose ball'].includes(ev.ty) ? (nf >= d.rules.bonus2 ? ' · double bonus' : nf >= d.rules.bonus1 ? ' · 1-and-1' : '') : '';
         say(who + ' · ' + (ev.bench ? 'technical' : 'foul (' + ev.ty.toLowerCase() + ')') + (ev.pid ? ' · ' + P(ev.pid).pf + ' PF' : '') + bonusTxt);
@@ -175,7 +188,7 @@
       case 'ptype': { // BLOB / FB tag for the possession; tapped right after a make, it tags the possession that just scored
         const v = normPlay(ev.v);
         const just = ev.prev && d.lastShot && d.lastShot.made && d.lastShot.team !== d.poss && d.possList.length ? d.possList[d.possList.length - 1] : null;
-        if (just) { just.play = v; const s = d.shots.find(x => x.id === d.lastShot.id); if (s) s.play = v; }
+        if (just) { owner = just; just.play = v; const s = d.shots.find(x => x.id === d.lastShot.id); if (s) s.play = v; }
         else { d.cur.play = v; d.shots.forEach(s => { if (s.possN === d.possList.length && s.t === d.poss) s.play = v; }); }
         say((v ? v + ' · ' : 'Play type cleared · ') + T(just ? just.team : d.poss) + ' possession'); break;
       }
@@ -184,13 +197,13 @@
         const q = P(ev.pid); if (!q) break;
         if (ev.erase && d.lastShot && !d.lastShot.made && d.lastShot.open && d.lastShot.pid === ev.pid) {
           const s = d.lastShot, i = d.shots.findIndex(x => x.id === s.shotId);
-          q.fga--; if (s.three) q.tpa--; q.recent.pop(); if (i >= 0) d.shots.splice(i, 1);
+          q.fga--; if (s.three) q.tpa--; q.recent.pop(); if (i >= 0) d.shots.splice(i, 1); if (s.z) { s.z.fga--; if (s.three) s.z.tpa--; if (s.sc) s.z.scFga--; }
           say('Fouled on the shot · miss removed from FGA');
         }
-        if (ev.andOne && d.poss !== q.t) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === q.t && lp.how === 'made') { d.possList.pop(); d.poss = q.t; d.curPts = lp.pts; d.cur = Object.assign(blankPoss(), { pt: lp.pt, rev: lp.rev, play: lp.play, oreb: lp.oreb, scPts: lp.scPts, ato: lp.ato, segs: lp.segs || {}, dStart: lp.dStart || null, broken: !!lp.broken, acts: lp.acts || 0 }); } }
+        if (ev.andOne && d.poss !== q.t) { const lp = d.possList[d.possList.length - 1]; if (lp && lp.team === q.t && lp.how === 'made') { d.possList.pop(); d.poss = q.t; d.curPts = lp.pts; d.cur = Object.assign(blankPoss(), { pt: lp.pt, rev: lp.rev, play: lp.play, oreb: lp.oreb, scPts: lp.scPts, ato: lp.ato, segs: lp.segs || {}, dStart: lp.dStart || null, broken: !!lp.broken, acts: lp.acts || 0, evIds: lp.evIds || [] }); } }
         const fts = ftList(ev);
         const made = fts.reduce((a, b) => a + b, 0), lastMiss = fts[fts.length - 1] === 0;
-        d.cur.acts++; if (q.t === 'o' && d.poss === 'o' && !ev.tech) { const z = segOf(d, d.dph); z.fta += fts.length; z.ftm += made; }
+        d.cur.acts++; if (q.t === d.poss && !ev.tech) { const z = segT(d, q.t); z.fta += fts.length; z.ftm += made; }
         if (lastMiss) d.lastMiss = 'ft';
         d.lastFtMade = made; q.fta += fts.length; q.ftm += made; q.pts += made; if (!(ev.tech && /tech/i.test(ev.label || 'technical'))) q.fd++; addPts(d, q.t, made);
         say(tag(q) + ' · FT ' + made + '/' + fts.length + (ev.label ? ' (' + ev.label + ')' : ''));
@@ -225,13 +238,27 @@
       case 'pt': d.cur.pt++; say(T(d.poss) + ' paint touch (' + d.cur.pt + ' this poss)'); break;
       case 'rev': d.cur.rev++; say(T(d.poss) + ' ball reversal (' + d.cur.rev + ' this poss)'); break;
       case 'lb': { const q = P(ev.pid); if (q) { q.lb++; if (q.t === 'w' && d.poss === 'o') segPl(segOf(d, d.dph), q.id).lb++; say(tag(q) + ' · loose ball recovered'); } break; }
-      case 'ourD': d.ourD = ev.v; d.dph = ev.v; markPhase(d, ev.v); say('Our D: ' + ev.v); break;
+      case 'ourD': d.ourD = ev.v; d.dph = ev.v; freshStart(d, 'o', ev.v); markPhase(d, ev.v); say('Our D: ' + ev.v); break;
       case 'pbrk': {
         const fb = PRESS_FALLBACK[d.dph];
         if (d.poss === 'o' && fb) { say(((PHASES.find(x => x[0] === d.dph) || [0, d.dph])[1]) + ' broken · crossed half court'); d.dph = fb; d.cur.broken = true; markPhase(d, fb); }
         break;
       }
-      case 'theirD': d.theirD = ev.v; say('Their D: ' + ev.v); break;
+      case 'theirD': d.theirD = ev.v; d.oph = ev.v; freshStart(d, 'w', ev.v); markPhase(d, ev.v, 'w'); say('Their D: ' + ev.v); break;
+      case 'obrk': { // we broke their press: the rest of our possession is against their half-court defense
+        const fb = OPP_FALLBACK[d.oph];
+        if (d.poss === 'w' && fb) { say(T('w') + ' broke the ' + d.oph.toLowerCase() + ' · crossed half court'); d.oph = fb; d.cur.broken = true; markPhase(d, fb, 'w'); }
+        break;
+      }
+      case 'dfix': { // film review: the defense this possession actually started in (live selection is left alone)
+        if (d.poss !== ev.team) break;
+        const z = blankDef(); Object.keys(d.cur.segs || {}).forEach(k => addDef(z, d.cur.segs[k]));
+        d.cur.segs = {}; d.cur.segs[ev.v] = z; d.cur.dStart = ev.v; d.cur.broken = false;
+        if (ev.team === 'o') d.dph = ev.v; else d.oph = ev.v;
+        say('Film: ' + (ev.team === 'o' ? 'our D' : 'their D') + ' this possession · ' + ev.v);
+        break;
+      }
+      case 'review': break; // marker only
       case 'held': { const a = d.arrow || other(d.poss); say('Held ball · ' + T(a) + ' ball (arrow)'); if (d.poss !== a) endPoss(d, 'TO'); d.arrow = other(a); break; }
       case 'flip': endPoss(d, 'other'); say('Possession changed manually · ' + T(d.poss) + ' ball'); break;
       case 'half': {
@@ -252,6 +279,8 @@
         break;
       }
     }
+    // the possession each play belongs to (film review walks the game possession by possession)
+    const cx = owner || (ev.k === 'tip' || ev.k === 'half' ? d.cur : (ev.andOne ? d.cur : c0)); (cx.evIds || (cx.evIds = [])).push(ev.id);
     return d;
   }
   function replay(game, events) { const d = newState(game); events.forEach(ev => apply(d, ev, game)); return d; }
@@ -270,9 +299,10 @@
 
   /* defense by phase, totalled from the opponent possessions (so a later FB tag or an older game is classified by today's rules) */
   function addDef(z, s) { Object.keys(s).forEach(k => { if (k === 'pl') Object.keys(s.pl).forEach(pid => { const a = z.pl[pid] || (z.pl[pid] = { pf: 0, blk: 0, stl: 0, chg: 0, defl: 0, lb: 0 }); Object.keys(s.pl[pid]).forEach(j => { a[j] += s.pl[pid][j]; }); }); else z[k] = (z[k] || 0) + s[k]; }); }
-  function defPossList(d) {
-    const l = d.possList.filter(x => x.team === 'o' && !(x.how === 'end' && !x.acts && !x.pts) && x.segs && Object.keys(x.segs).length);
-    if (d.poss === 'o' && !d.final && (d.cur.acts || d.curPts) && Object.keys(d.cur.segs || {}).length) l.push(possRec(d, 'live'));
+  function defPossList(d, t) {
+    t = t || 'o';
+    const l = d.possList.filter(x => x.team === t && !(x.how === 'end' && !x.acts && !x.pts) && x.segs && Object.keys(x.segs).length);
+    if (d.poss === t && !d.final && (d.cur.acts || d.curPts) && Object.keys(d.cur.segs || {}).length) l.push(possRec(d, 'live'));
     return l;
   }
   /* the phases one defensive possession counts for: { phase: segment } (FB-tagged = all of it as Transition) */
@@ -281,12 +311,13 @@
     if (normPlay(x.play) !== 'FB') return segs;
     const z = blankDef(); Object.keys(segs).forEach(k => addDef(z, segs[k])); return { Transition: z };
   }
-  function defAgg(d) {
+  function defAgg(d, t) {
+    t = t || 'o'; const FB = t === 'o' ? PRESS_FALLBACK : OPP_FALLBACK;
     const out = {}, get = s => out[s] || (out[s] = Object.assign(blankDef(), { poss: 0, faced: 0, broken: 0, pressTO: 0, blobPoss: 0, blobPts: 0 }));
-    defPossList(d).forEach(x => {
+    defPossList(d, t).forEach(x => {
       const ph = possPhases(x), keys = Object.keys(ph);
       keys.forEach(k => { const z = get(k); z.poss++; addDef(z, ph[k]); });
-      if (normPlay(x.play) !== 'FB' && PRESS_FALLBACK[x.dStart] && x.segs[x.dStart]) { const z = get(x.dStart); z.faced++; if (x.broken) z.broken++; else if (x.segs[x.dStart].to) z.pressTO++; }
+      if (normPlay(x.play) !== 'FB' && FB[x.dStart] && x.segs[x.dStart]) { const z = get(x.dStart); z.faced++; if (x.broken) z.broken++; else if (x.segs[x.dStart].to) z.pressTO++; }
       if (normPlay(x.play) === 'BLOB') { const z = get(keys[0]); z.blobPoss++; z.blobPts += x.pts; }
     });
     return out;
@@ -332,6 +363,19 @@
     return values.map(v => { const l = d.possList.filter(x => x.team === team && x[key] === v && !(x.how === 'end' && x.pts === 0)); return { v, n: l.length, ppp: ppp(l) }; });
   }
 
-  const api = { PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, touchSplits, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, CO_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
+  /* one half of a game as its own state: first half = the state at the halftime tap, second half = full game minus that */
+  function halfState(game, events, h) {
+    const i = events.findIndex(e => e.k === 'half');
+    if (i < 0) return h === 1 ? replay(game, events) : null;
+    const d1 = replay(game, events.slice(0, i + 1));
+    if (h === 1) { d1.halfOnly = 1; return d1; }
+    const dF = replay(game, events), d = Object.assign({}, dF);
+    const sub = (a, b) => { const o = Array.isArray(a) ? a.slice() : Object.assign({}, a); Object.keys(a).forEach(k => { if (typeof a[k] === 'number' && typeof (b && b[k]) === 'number') o[k] = a[k] - b[k]; else if (a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) && b && b[k] && typeof b[k] === 'object') o[k] = sub(a[k], b[k]); }); return o; };
+    d.players = {}; Object.keys(dF.players).forEach(id => { const p = sub(dF.players[id], d1.players[id]); p.secs = (dF.players[id].secs || 0) - (d1.players[id].secs || 0); ['id', 't', 'num', 'name', 'since', 'recent'].forEach(k => { p[k] = dF.players[id][k]; }); d.players[id] = p; });
+    d.score = sub(dF.score, d1.score); d.teamReb = sub(dF.teamReb, d1.teamReb); d.benchT = sub(dF.benchT, d1.benchT);
+    ['possList', 'shots', 'toList', 'rebs', 'evals', 'log'].forEach(k => { d[k] = (dF[k] || []).filter(x => x.half === 2); });
+    d.halfOnly = 2; return d;
+  }
+  const api = { THEIR_PHASES: OPP_PHASES, OPP_FALLBACK, halfState, PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, touchSplits, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, CO_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
   if (typeof module !== 'undefined') module.exports = api; else root.HLE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

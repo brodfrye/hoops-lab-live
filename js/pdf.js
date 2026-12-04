@@ -39,26 +39,41 @@
     };
   }
   /* defense by phase for PDFs: results table + rebounding / second-chance table, one row per defense used */
-  function defPdfRows(dOrRows) {
-    const all = Array.isArray(dOrRows) ? dOrRows : (window.HLA.defSchemes(dOrRows) || []);
+  /* a cell that carries no tracked information */
+  const blankCell = v => v == null || v === '' || v === '—' || v === 0 || /^(0|0-0|0-0 \(—\)|0 \(0\)|0 \(—\)|0 \(0%\)|0 of 0 \(—\)|0 \(0\.00\)|— \(—\))$/.test(String(v));
+  /* drop columns that are blank in every row (never the columns listed in keep) */
+  function pruneCols(t, keep) {
+    const n = t.head[0].length, drop = [];
+    for (let c = 0; c < n; c++) if (!keep.includes(c) && t.body.length && t.body.every(r => blankCell(r[c]))) drop.push(c);
+    if (!drop.length) return t;
+    const k = r => r.filter((_, i) => !drop.includes(i));
+    return Object.assign({}, t, { head: [k(t.head[0])], body: t.body.map(k), dropped: drop });
+  }
+  /* by-phase tables. side 'o' (default) = our defense; side 'w' = our offense against their defense */
+  function defPdfRows(dOrRows, side) {
+    const O = side === 'w';
+    const all = Array.isArray(dOrRows) ? dOrRows : ((O ? window.HLA.offSchemes(dOrRows) : window.HLA.defSchemes(dOrRows)) || []);
     const rows = all.filter(r => r.poss || r.fga || r.to);
     const pc = v => (v == null ? '—' : (100 * v).toFixed(0) + '%'), f2 = v => (v == null ? '—' : v.toFixed(2));
     const hk = arrowHooks(rows.map(r => r.label)), L = r => hk.text(r.label);
     const anyPress = rows.some(r => r.press), anyBlob = rows.some(r => r.blobPoss);
-    const res = { head: [['Our Defense', 'Poss', 'Pts', 'PPP', 'Opp FG (%)', '2PT', '3PT', 'eFG%', 'TO forced (per poss)', 'Fouls (shooting)', 'Opp FT'].concat(anyPress ? ['Press: TO before half court', 'Press broken'] : [])],
+    let res = { head: [[O ? 'Their Defense' : 'Our Defense', 'Poss', 'Pts', 'PPP', 'FG (%)', '2PT', '3PT', 'eFG%', (O ? 'Our TO' : 'TO forced') + ' (per poss)', O ? 'Their fouls (shoot.)' : 'Fouls (shoot.)', 'FT'].concat(anyPress ? (O ? ['Press: our TO before half ct', 'We broke press'] : ['Press: TO before half ct', 'Press broken']) : [])],
       body: rows.map(r => [L(r), r.poss, r.pts, f2(r.ppp), r.fgm + '-' + r.fga + ' (' + pc(r.fgPct) + ')', r.twoM + '-' + r.twoA, r.tpm + '-' + r.tpa, pc(r.efg), r.to + ' (' + pc(r.toPct) + ')', r.pf + ' (' + r.spf + ')', r.ftm + '-' + r.fta]
         .concat(anyPress ? [r.press ? r.pressTO + ' of ' + r.faced + ' (' + pc(r.pressTOPct) + ')' : '', r.press ? r.broken + ' of ' + r.faced + ' (' + pc(r.breakPct) + ')' : ''] : [])) };
-    const reb = { head: [['Rebounding & 2nd chances', 'Our DRB%', 'OREB allowed', 'after missed 2', 'after missed 3', 'after missed FT', '2nd-ch opps', '2nd-ch FG (%)', '2nd-ch pts', '% of pts'].concat(anyBlob ? ['BLOB poss', 'BLOB pts (PPP)'] : [])],
-      body: rows.map(r => [L(r), pc(r.drbPct), r.oreb, r.oreb2, r.oreb3, r.orebFt, r.scOpp, r.scFgm + '-' + r.scFga + (r.scFga ? ' (' + pc(r.scFgPct) + ')' : ''), r.sc, pc(r.scShare)]
+    let reb = { head: [['Rebounding & 2nd chances', O ? 'Our ORB%' : 'Our DRB%', O ? 'Our OREB' : 'OREB allowed', 'after missed 2', 'after missed 3', 'after missed FT', '2nd-ch opps', '2nd-ch FG (%)', '2nd-ch pts', '% of pts'].concat(anyBlob ? ['BLOB poss', 'BLOB pts (PPP)'] : [])],
+      body: rows.map(r => [L(r), pc(O ? r.orbPct : r.drbPct), r.oreb, r.oreb2, r.oreb3, r.orebFt, r.scOpp, r.scFgm + '-' + r.scFga + (r.scFga ? ' (' + pc(r.scFgPct) + ')' : ''), r.sc, pc(r.scShare)]
         .concat(anyBlob ? [r.blobPoss || '', r.blobPoss ? r.blobPts + ' (' + f2(r.blobPpp) + ')' : ''] : [])) };
+    res = pruneCols(res, [0, 1, 2, 3]); reb = pruneCols(reb, [0]);
+    if (reb.head[0].length <= 2) reb = null;
     return { rows, res, reb, head: res.head, body: res.body, hooks: hk };
   }
   /* draw both defense tables; tbl(opts) is the report's own autoTable wrapper */
   function drawDef(doc, dp, place) {
     if (!dp.rows.length) return;
-    [dp.res, dp.reb].forEach(t => place({ head: t.head, body: t.body, didParseCell: dp.hooks.didParseCell, didDrawCell: dp.hooks.didDrawCell }));
+    [dp.res, dp.reb].filter(Boolean).forEach(t => place({ head: t.head, body: t.body, didParseCell: dp.hooks.didParseCell, didDrawCell: dp.hooks.didDrawCell }));
   }
-  function build(game, d, kind) {
+  function build(game, d, kind, extra) {
+    extra = extra || {};
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'pt', format: 'letter' });
     const W = doc.internal.pageSize.getWidth(), M = 32;
@@ -70,7 +85,7 @@
     doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...INK);
     doc.text(game.ours.name + ' ' + d.score.w + ' – ' + d.score.o + ' ' + game.opp.name, M, y + 10);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...MUTED);
-    const label = LV(game) + (kind === 'halftime' ? ' Halftime Report' : ' Game Report') + (kind !== 'halftime' && !d.final ? ' (in progress)' : '');
+    const label = LV(game) + (kind === 'halftime' ? ' Halftime Report' : kind === 'halves' ? ' 1st & 2nd Half Report' : ' Game Report') + (kind !== 'halftime' && !d.final ? ' (in progress)' : '');
     doc.text(label + ' · ' + longDate(game.date), M, y + 24);
     const hs = d.halfScore || [];
     const byHalf = hs.length ? hs.map((s, i) => { const prev = i ? hs[i - 1] : { w: 0, o: 0 }; return (i ? '2nd' : '1st') + ' ' + (s.w - prev.w) + '–' + (s.o - prev.o); }).join(' · ') : '';
@@ -88,6 +103,8 @@
     const ensure = h => { if (y + h > doc.internal.pageSize.getHeight() - M) { doc.addPage(); y = M; } };
     const h2 = t => { ensure(30); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text(t, M, y + 8); y += 13; };
 
+    // the report body; the 1st/2nd-half report runs it once per half
+    const body = (d, kind) => {
     // team comparison
     const tw = E.teamTotals(d, 'w'), to = E.teamTotals(d, 'o');
     table({
@@ -96,76 +113,50 @@
       didParseCell: c => { if (c.section === 'body' && c.column.index === 0) { c.cell.styles.textColor = c.row.index === 0 ? cwText : coText; c.cell.styles.fontStyle = 'bold'; } }
     });
 
-    // box scores
+    // box scores: core columns always; MIN, OR, STL, BLK, FD, FT AST, SCR AST only when something was recorded
     const box = t => {
       const team = t === 'w' ? game.ours : game.opp;
       const ps = team.roster.map(r => d.players[r.id]).filter(p => p && (p.secs || p.fga || p.fta || p.reb || p.pf || p.to || p.ast || d.on[t].includes(p.id) || p.since != null)).sort(E.byNum);
       const tot = E.teamTotals(d, t);
-      const strip = r => (t === 'w' ? r : r.filter((v, i) => i !== 10 && i !== 11));
-      const row = p => strip([p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : '', t === 'w' ? p.sast : '', p.stl, p.blk, p.to, p.pf, p.fd]);
-      table({
-        head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', 'FT AST', 'SCR AST', 'STL', 'BLK', 'TO', 'PF', 'FD'].filter((h, i) => t === 'w' || (i !== 10 && i !== 11))],
-        body: ps.map(row).concat([strip(['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, t === 'w' ? tot.ftast : '', t === 'w' ? tot.sast : '', tot.stl, tot.blk, tot.to, tot.pf, tot.fd])]),
+      const row = p => [p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : 0, t === 'w' ? p.sast : 0, p.stl, p.blk, p.to, p.pf, p.fd];
+      let tb = { head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', 'FT AST', 'SCR AST', 'STL', 'BLK', 'TO', 'PF', 'FD']],
+        body: ps.map(row).concat([['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, t === 'w' ? tot.ftast : 0, t === 'w' ? tot.sast : 0, tot.stl, tot.blk, tot.to, tot.pf, tot.fd]]) };
+      tb = pruneCols(tb, [0, 1, 3, 4, 5, 6, 8, 9, 14, 15]);
+      const pfCol = tb.head[0].indexOf('PF');
+      table({ head: tb.head, body: tb.body,
         headStyles: { fillColor: t === 'w' ? cw : co, textColor: INK, fontStyle: 'bold' },
         didParseCell: c => {
           if (c.section === 'body' && c.row.index === ps.length) c.cell.styles.fontStyle = 'bold';
-          if (c.section === 'body' && c.column.index === (t === 'w' ? 15 : 13) && +c.cell.raw >= d.rules.trouble) c.cell.styles.fillColor = [255, 236, 179];
+          if (c.section === 'body' && c.column.index === pfCol && c.row.index < ps.length && +c.cell.raw >= d.rules.trouble) c.cell.styles.fillColor = [255, 236, 179];
         }
       });
     };
     h2('Box score'); box('w'); box('o');
 
-    // scheme tables side by side
-    const pl = d.possList.filter(x => !(x.how === 'end' && x.pts === 0));
-    const ppp = l => (l.length ? (l.reduce((a, x) => a + x.pts, 0) / l.length).toFixed(2) : '—');
-    const halfW = (W - 2 * M - 12) / 2;
-    ensure(110);
-    const y0 = y;
-    h2('Our Defense');
-    const dp = defPdfRows(d);
-    if (dp.rows.length) drawDef(doc, dp, t => { doc.autoTable(Object.assign({ startY: y, margin: { left: M, right: M }, theme: 'grid', styles: { fontSize: 6.8, cellPadding: 1.8, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, headStyles: { fillColor: cw, textColor: INK, fontSize: 6.3 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 92 } } }, t)); y = doc.lastAutoTable.finalY + 5; });
-    else y += 4;
-    const yA = y; const y0b = y;
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text('Our offense vs their defense', M, y0b + 8); y += 13;
-    doc.autoTable({ startY: y, margin: { left: M, right: W - M - halfW }, theme: 'grid', styles: { fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: co, textColor: INK },
-      head: [['Their D', 'Poss', 'Pts', 'PPP']],
-      body: E.THEIR_D.map(v => { const l = pl.filter(x => x.team === 'w' && x.theirD === v); return [v, l.length, l.reduce((a, x) => a + x.pts, 0), ppp(l)]; }) });
-    y = Math.max(yA, doc.lastAutoTable.finalY) + 8;
+    // our defense / their defense by phase
+    const pTable = (dp, fill) => drawDef(doc, dp, t => { ensure(40); doc.autoTable(Object.assign({ startY: y, margin: { left: M, right: M }, theme: 'grid', styles: { fontSize: 6.8, cellPadding: 1.8, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, headStyles: { fillColor: fill, textColor: INK, fontSize: 6.3 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 92 } } }, t)); y = doc.lastAutoTable.finalY + 5; });
+    const dp = defPdfRows(d), op = defPdfRows(d, 'w');
+    if (dp.rows.length) { ensure(90); h2('Our Defense'); pTable(dp, cw); y += 3; }
+    if (op.rows.length) { ensure(90); h2('Their Defense · our offense against it'); pTable(op, co); y += 3; }
+    if (kind !== 'halftime') {
+      const flow = window.HLA.theirDFlow(d);
+      if (flow.changes.length) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+        const txt = 'Their defense changes: ' + flow.changes.map(c => c.v + ' (' + (c.half > 1 ? '2nd' : '1st') + ' ' + E.fmtClock(c.clock) + ', ' + c.w + '-' + c.o + ')').join(' · ');
+        const lines = doc.splitTextToSize(txt, W - 2 * M); ensure(lines.length * 9 + 6); doc.text(lines, M, y + 6); y += lines.length * 9 + 6;
+      }
+    }
 
-    // offensive execution: paint touches, reversals, how points are scored
-    const thirdW = (W - 2 * M - 24) / 3;
-    ensure(120);
-    const y1 = y;
-    const mini = (x, title, head, body, color) => {
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(title, x, y1 + 8);
-      doc.autoTable({ startY: y1 + 13, margin: { left: x, right: W - x - thirdW }, theme: 'grid', styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: color, textColor: INK }, head: [head], body });
-      return doc.lastAutoTable.finalY;
-    };
-    const split = key => { const a = E.touchSplits(d, key, null, 'w'), b = E.touchSplits(d, key, null, 'o'); return a.map((x, i) => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—', b[i].n, b[i].n ? b[i].ppp.toFixed(2) : '—']); };
-    const th = [game.ours.short + ' poss', 'PPP', game.opp.short + ' poss', 'PPP'];
-    const anyTouch = d.possList.some(x => x.pt || x.rev) || d.cur.pt || d.cur.rev;
-    const ya = !anyTouch ? y1 : mini(M, 'Paint touches (' + game.opp.short + ' = our defense)', ['Touches'].concat(th), split('pt'), [236, 239, 243]);
-    const yb = !anyTouch ? y1 : mini(M + thirdW + 12, 'Ball reversals (' + game.opp.short + ' = our defense)', ['Reversals'].concat(th), split('rev'), [236, 239, 243]);
-    const yc = mini(anyTouch ? M + 2 * (thirdW + 12) : M, 'How points are scored', ['', game.ours.short, game.opp.short],
-      [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
-        .concat(E.PLAY_TYPES.map(pt => [(pt === 'FB' ? 'Fast break' : 'BLOB') + ' pts (poss)', tw.playPts[pt] + ' (' + tw.playPoss[pt] + ')', to.playPts[pt] + ' (' + to.playPoss[pt] + ')']))
-        .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss], ['After own timeout', tw.atoN ? tw.atoPts + ' pts / ' + tw.atoN + ' poss' : '—', to.atoN ? to.atoPts + ' pts / ' + to.atoN + ' poss' : '—']]), [236, 239, 243]);
-    y = Math.max(ya, yb, yc) + 8;
-
-    // defensive evaluations (WHS only)
-    const wp = Object.values(d.players).filter(p => p.t === 'w');
-    const evalRows = wp.filter(p => p.ob.n || p.co.n || p.defl || p.boxmiss || p.lb).sort(E.byNum).map(p => [
-      tagP(p),
-      p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.fpu || '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '',
-      p.co.n ? p.co.good + '/' + p.co.n : '', p.co.bl || '', p.co.br || '', p.co.open || '',
-      p.defl + p.stl, p.stl, p.lb, p.chg, p.blk, p.boxmiss
-    ]);
-    if (evalRows.length) h2(game.ours.short + ' defensive evaluations');
-    if (evalRows.length) table({
-      head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Defl', 'Stl', 'Loose ball', 'Chg', 'Blk', 'Missed box-out']],
-      body: evalRows, headStyles: { fillColor: cw, textColor: INK, fontStyle: 'bold' }
-    });
-    else if (false) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('No defensive evaluations logged.', M, y + 6); y += 14; }
+    // how points are scored (rows with nothing recorded are left out)
+    const ptsRows = [['Paint', tw.paintPts, to.paintPts], ['2nd chance', tw.secondChance, to.secondChance], ['Off turnovers', tw.ptsOffTO, to.ptsOffTO]]
+      .concat(E.PLAY_TYPES.map(pt => [(pt === 'FB' ? 'Fast break' : 'BLOB') + ' pts (poss)', tw.playPoss[pt] ? tw.playPts[pt] + ' (' + tw.playPoss[pt] + ')' : '', to.playPoss[pt] ? to.playPts[pt] + ' (' + to.playPoss[pt] + ')' : '']))
+      .concat([['Empty poss', tw.empty + ' of ' + tw.poss, to.empty + ' of ' + to.poss], ['After own timeout', tw.atoN ? tw.atoPts + ' pts / ' + tw.atoN + ' poss' : '', to.atoN ? to.atoPts + ' pts / ' + to.atoN + ' poss' : '']])
+      .filter(r => !(blankCell(r[1]) && blankCell(r[2])));
+    if (ptsRows.length) {
+      ensure(30 + ptsRows.length * 12); h2('How points are scored');
+      doc.autoTable({ startY: y, margin: { left: M, right: W - M - (W - 2 * M - 12) / 2 }, theme: 'grid', styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, headStyles: { fillColor: [236, 239, 243], textColor: INK }, head: [['', game.ours.short, game.opp.short]], body: ptsRows, columnStyles: { 0: { fontStyle: 'bold' } } });
+      y = doc.lastAutoTable.finalY + 8;
+    }
 
     // watch list
     const watch = [];
@@ -174,19 +165,13 @@
     const bonus = t => (d.tf[t] >= d.rules.bonus2 ? 'double bonus' : d.tf[t] >= d.rules.bonus1 ? '1-and-1' : (d.rules.bonus1 - d.tf[t]) + ' fouls to bonus');
     watch.push(['Team fouls', game.ours.short + ' ' + d.tf.w + ' (opp ' + bonus('w') + ') · ' + game.opp.short + ' ' + d.tf.o + ' (we ' + bonus('o') + ')']);
     watch.push(['Timeouts left', game.ours.short + ' ' + d.tos.w[0] + ' full + ' + d.tos.w[1] + ' 30s · ' + game.opp.short + ' ' + d.tos.o[0] + ' full + ' + d.tos.o[1] + ' 30s']);
-    // shot looks (ours)
-    const sh = d.shots.filter(x => x.t === 'w');
-    const looks = [['Open', true], ['Contested', true], ['Open', false], ['Contested', false]].map(([c, th]) => { const a = sh.filter(x => x.contest === c && x.three === th); return [c + (th ? ' 3s' : ' 2s'), a.length ? a.filter(x => x.made).length + '/' + a.length : '—', a.length ? pct(a.filter(x => x.made).length / a.length) : '—']; });
-
-    // watch list: halftime only
     if (kind === 'halftime') {
       ensure(90); h2('Watch list');
       table({ body: watch, styles: { fontSize: 7.5, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.4 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 150 } } });
     }
-    void looks;
 
-    if (kind === 'final') {
-      doc.addPage(); y = M;
+    if (kind === 'final' || kind === 'half') {
+      if (kind === 'half') ensure(380); else { doc.addPage(); y = M; }
       h2('Shot charts · filled dot = make, x = miss (quick shots without a spot are not drawn)');
       const cwid = (W - 2 * M - 16) / 2;
       drawChart(doc, d, 'w', M, y + 4, cwid, game.ours.short, cwText);
@@ -196,11 +181,51 @@
       const zones = {};
       d.shots.filter(s => s.x != null).forEach(s => { const z = E.zoneName(s.x, s.y); zones[z] = zones[z] || { w: [0, 0], o: [0, 0] }; zones[z][s.t][1]++; if (s.made) zones[z][s.t][0]++; });
       table({ head: [['Zone', game.ours.short, game.opp.short]], body: Object.keys(zones).map(z => [z, zones[z].w[1] ? zones[z].w.join('/') + ' (' + pct(zones[z].w[0] / zones[z].w[1]) + ')' : '—', zones[z].o[1] ? zones[z].o.join('/') + ' (' + pct(zones[z].o[0] / zones[z].o[1]) + ')' : '—']) });
-      byHalfTable();
+    }
+    if (kind === 'final') byHalfTable();
+    };
+
+    if (kind === 'halves') {
+      const band = t => { doc.setFillColor(...cw); doc.rect(M, y, W - 2 * M, 18, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...INK); doc.text(t, M + 8, y + 12.5); y += 26; };
+      const h1 = E.halfState(game, extra.events, 1), h2s = E.halfState(game, extra.events, 2);
+      band('First half · ' + game.ours.short + ' ' + h1.score.w + ' – ' + h1.score.o + ' ' + game.opp.short); body(h1, 'half');
+      if (h2s) { doc.addPage(); y = M; band('Second half · ' + game.ours.short + ' ' + h2s.score.w + ' – ' + h2s.score.o + ' ' + game.opp.short); body(h2s, 'half'); }
+      doc.addPage(); y = M; band('Half-to-half comparison');
+      halfCompare(h1, h2s); byHalfTable();
+    } else body(d, kind);
+    sourceNote();
+
+    // 1st vs 2nd half, side by side, with the change
+    function halfCompare(a, b) {
+      if (!b) return;
+      const T = (x, t) => E.teamTotals(x, t);
+      const mrow = (lab, f, fmt, good) => { const v1 = f(a), v2 = f(b); const dlt = v1 == null || v2 == null ? '' : (v2 - v1 > 0 ? '+' : '') + (fmt === pct ? Math.round(100 * (v2 - v1)) + ' pts' : fmt === dec ? (v2 - v1).toFixed(2) : String(v2 - v1)); return [lab, fmt(v1), fmt(v2), dlt, good]; };
+      const n = v => (v == null ? '—' : String(v));
+      const rows = [
+        mrow(game.ours.short + ' points', x => T(x, 'w').pts, n, 1), mrow(game.ours.short + ' pts / poss', x => T(x, 'w').ppp, dec, 1), mrow(game.ours.short + ' eFG%', x => T(x, 'w').efg, pct, 1), mrow(game.ours.short + ' TO%', x => T(x, 'w').tov, pct, -1), mrow(game.ours.short + ' OREB%', x => T(x, 'w').orbPct, pct, 1), mrow(game.ours.short + ' FT rate', x => T(x, 'w').ftr, dec, 1),
+        mrow(game.opp.short + ' points', x => T(x, 'o').pts, n, -1), mrow(game.opp.short + ' pts / poss (our defense)', x => T(x, 'o').ppp, dec, -1), mrow(game.opp.short + ' eFG%', x => T(x, 'o').efg, pct, -1), mrow(game.opp.short + ' TO% (forced)', x => T(x, 'o').tov, pct, 1), mrow(game.opp.short + ' OREB%', x => T(x, 'o').orbPct, pct, -1), mrow(game.opp.short + ' FT rate', x => T(x, 'o').ftr, dec, -1)];
+      table({ head: [['', '1st half', '2nd half', 'Change']], body: rows.map(r => r.slice(0, 4)), styles: { fontSize: 8, cellPadding: 2.4, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 190 } },
+        didParseCell: c => { if (c.section === 'body' && c.column.index === 3 && c.cell.raw) { const up = !String(c.cell.raw).startsWith('-') && !/^0(\.00)?( pts)?$/.test(String(c.cell.raw)); const goodDir = rows[c.row.index][4]; if (!/^0(\.00)?( pts)?$/.test(String(c.cell.raw))) c.cell.styles.textColor = (up ? goodDir > 0 : goodDir < 0) ? [30, 120, 60] : [176, 40, 40]; } } });
+      const cmp = (label, A1, A2) => { const ks = []; A1.concat(A2).forEach(r => { if (r.poss && !ks.includes(r.label)) ks.push(r.label); }); if (!ks.length) return;
+        const g = (A, k) => A.find(r => r.label === k) || {};
+        h2(label);
+        table({ head: [['', '1st half poss', '1st half PPP', '2nd half poss', '2nd half PPP']], body: ks.map(k => [k.replace('→', '>'), g(A1, k).poss || '', g(A1, k).poss ? dec(g(A1, k).ppp) : '', g(A2, k).poss || '', g(A2, k).poss ? dec(g(A2, k).ppp) : '']), styles: { fontSize: 8, cellPadding: 2.4, textColor: INK, lineColor: LINE, lineWidth: 0.4, halign: 'center' }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 190 } } }); };
+      cmp('Our defense by half (opponent points per possession)', window.HLA.defSchemes(a), window.HLA.defSchemes(b));
+      cmp('Their defense by half (our points per possession)', window.HLA.offSchemes(a), window.HLA.offSchemes(b));
+    }
+    // what the numbers come from: live bench tracking, and anything verified or added in film review
+    function sourceNote() {
+      const evs = (extra && extra.events) || [];
+      const added = evs.filter(e => e.film).length, fixed = evs.filter(e => e.filmEdit).length, nrv = Object.keys(game.reviewed || {}).length;
+      const txt = 'Source: live bench tracking' + (nrv || added || fixed ? ' + film review (' + [nrv ? nrv + ' possessions verified' : '', added ? added + ' plays added' : '', fixed ? fixed + ' corrected' : ''].filter(Boolean).join(', ') + ')' : '') + '. Only statistics that were recorded are shown.';
+      const pages = doc.internal.getNumberOfPages(); doc.setPage(pages);
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+      doc.text(txt, M, doc.internal.pageSize.getHeight() - 24);
     }
 
     // by half: full team box by half (bottom of the game report)
     function byHalfTable() {
+      const pl = d.possList.filter(x => !(x.how === 'end' && x.pts === 0)), ppp = l => (l.length ? (l.reduce((a, x) => a + x.pts, 0) / l.length).toFixed(2) : '—');
       const h1 = d.half1, H = E.HALF_KEYS;
       const fin = { w: E.halfSums(d, 'w'), o: E.halfSums(d, 'o') };
       const sub = (a, b) => { const o = {}; H.forEach(k => { o[k] = a[k] - (b ? b[k] : 0); }); return o; };
@@ -262,7 +287,7 @@
   }
   function fileName(game, kind) {
     const clean = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    return clean(game.ours.short) + (game.level === 'jv' ? '-JV' : '') + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : 'game') + '.pdf';
+    return clean(game.ours.short) + (game.level === 'jv' ? '-JV' : '') + '-vs-' + clean(game.opp.short) + '-' + game.date + '-' + (kind === 'halftime' ? 'halftime' : kind === 'advanced' ? 'advanced' : kind === 'halves' ? 'by-half' : 'game') + '.pdf';
   }
 
   /* ---------------- Advanced Statistics Report (landscape) ---------------- */
@@ -293,7 +318,8 @@
       ['Small samples', 'A dash (—) means not enough data yet. * marks percentages from fewer than ' + MINS.shots + ' shooting attempts. Halftime versions of this report use the same rules.']
     ];
   }
-  function buildAdvanced(game, d) {
+  function buildAdvanced(game, d, extra) {
+    extra = extra || {};
     const A = window.HLA, r = A.report(d, game), MINS = r.MIN;
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: 'landscape' });
@@ -362,9 +388,17 @@
       drawDef(doc, dp, t => { ensure(60); table(Object.assign({ styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
       y += 4;
     }
+    const op = defPdfRows(A.offSchemes(d), 'w');
+    if (op.rows.length) {
+      h2('Their Defense · our offense against it', 'Man Press > Man and Zone Press > Zone = after we break the press; our fast breaks = Transition O');
+      drawDef(doc, op, t => { ensure(60); table(Object.assign({ styles: { fontSize: 7.2 }, headStyles: { fillColor: co }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
+      const flow = A.theirDFlow(d);
+      if (flow.changes.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED); const lines = doc.splitTextToSize('Their defense changes: ' + flow.changes.map(c => c.v + ' (' + (c.half > 1 ? '2nd' : '1st') + ' ' + E.fmtClock(c.clock) + ', ' + c.w + '-' + c.o + ')').join(' · '), W - 2 * M); doc.text(lines, M, y + 6); y += lines.length * 9 + 8; }
+      y += 4;
+    }
 
     // 3. Rotations: overall, by defensive formation, vs the opponent's five
-    doc.addPage(); y = M;
+    ensure(260);
     const nm = id => '#' + d.players[id].num;
     h2('3. Rotations', 'five-man units; lineups are recorded at the end of each possession');
     const lu = r.lineups.slice(0, 10), yL0 = y;
@@ -454,17 +488,40 @@
     const rowsFor = key => sp('w', key).map((g, i) => { const h = sp('o', key)[i]; const cell = x => (x.fga ? x.fgm + '/' + x.fga : '—'); const pct = x => (x.fga >= MINS.zoneFga ? p1(x.fgPct) : x.fga ? 'small' : '—'); return [g.label, cell(g), p1(g.share), pct(g), g.fga >= MINS.zoneFga ? n2(g.pps) : '—', cell(h), p1(h.share), pct(h), h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; });
     const shotHead = [['', us + ' FGM/FGA', 'Share', 'FG%', 'PPS', them + ' FGM/FGA', 'Share', 'FG%', 'PPS']];
     const half = (W - 2 * M - 12) / 2;
-    ensure(150); let ys = y;
-    const s1 = table({ head: [['Location'].concat(shotHead[0].slice(1))], body: rowsFor('zones'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M, half);
-    y = ys;
-    const s2 = table({ head: [['Creation'].concat(shotHead[0].slice(1))], body: rowsFor('creation'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M + half + 12, half);
-    y = Math.max(s1, s2) + 6; ys = y;
-    const s3 = table({ head: [['Defense on shot'].concat(shotHead[0].slice(1))], body: rowsFor('contest'), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M, half);
-    y = ys;
-    const s4 = table({ head: [['Play type'].concat(shotHead[0].slice(1))], body: rowsFor('play').concat([[r.shots.w.second.label].concat((() => { const g = r.shots.w.second, h = r.shots.o.second; return [g.fga ? g.fgm + '/' + g.fga : '—', p1(g.share), g.fga >= MINS.zoneFga ? p1(g.fgPct) : '—', g.fga >= MINS.zoneFga ? n2(g.pps) : '—', h.fga ? h.fgm + '/' + h.fga : '—', p1(h.share), h.fga >= MINS.zoneFga ? p1(h.fgPct) : '—', h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; })())]), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }, M + half + 12, half);
-    y = Math.max(s3, s4) + 4;
+    ensure(150);
+    const tagged = key => ['w', 'o'].some(t => r.shots[t][key].some(g => g.label !== 'Not tagged' && g.fga));
+    const cs = { styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } };
+    const blocks = [Object.assign({ head: [['Location'].concat(shotHead[0].slice(1))], body: rowsFor('zones') }, cs), { head: [['Play type'].concat(shotHead[0].slice(1))], body: rowsFor('play').concat([[r.shots.w.second.label].concat((() => { const g = r.shots.w.second, h = r.shots.o.second; return [g.fga ? g.fgm + '/' + g.fga : '—', p1(g.share), g.fga >= MINS.zoneFga ? p1(g.fgPct) : '—', g.fga >= MINS.zoneFga ? n2(g.pps) : '—', h.fga ? h.fgm + '/' + h.fga : '—', p1(h.share), h.fga >= MINS.zoneFga ? p1(h.fgPct) : '—', h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; })())]), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }]
+      .concat(tagged('creation') ? [Object.assign({ head: [['Creation (film)'].concat(shotHead[0].slice(1))], body: rowsFor('creation') }, cs)] : [])
+      .concat(tagged('contest') ? [Object.assign({ head: [['Defense on shot (film)'].concat(shotHead[0].slice(1))], body: rowsFor('contest') }, cs)] : []);
+    for (let i = 0; i < blocks.length; i += 2) { const ys = y; const a = table(blocks[i], M, half); y = ys; const b = blocks[i + 1] ? table(blocks[i + 1], M + half + 12, half) : a; y = Math.max(a, b) + 6; }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
     doc.text('FG% and PPS are shown once a group has at least ' + MINS.zoneFga + ' attempts. C&S / OTD, Open / Contested and play type only cover shots you tagged; "Not tagged" shows how many were left blank.', M, y + 8); y += 14;
+
+    // film review breakdown: only what was logged with the film detail tools or in film review
+    (() => {
+      const wp = Object.values(d.players).filter(p => p.t === 'w');
+      const evalRows = wp.filter(p => p.ob.n || p.co.n || p.defl || p.boxmiss || p.lb).sort(E.byNum);
+      const anyTouch = d.possList.some(x => x.pt || x.rev);
+      if (!evalRows.length && !anyTouch) return;
+      doc.addPage(); y = M;
+      h2('Film review breakdown', 'detail logged with the film detail tools or in film review; nothing here comes from estimates');
+      if (evalRows.length) {
+        let tb = { head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight line', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Deflections', 'Loose balls', 'Missed box-outs']],
+          body: evalRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.fpu || '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '', p.co.n ? p.co.good + '/' + p.co.n : '', p.co.bl || '', p.co.br || '', p.co.open || '', p.defl || '', p.lb || '', p.boxmiss || '']) };
+        tb = pruneCols(tb, [0]);
+        table({ head: tb.head, body: tb.body, headStyles: { fillColor: cw }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 110 } } });
+        y = doc.lastAutoTable.finalY + 10;
+      }
+      if (anyTouch) {
+        const half2 = (W - 2 * M - 12) / 2, ys2 = y;
+        const split = key => { const a = E.touchSplits(d, key, null, 'w'), b = E.touchSplits(d, key, null, 'o'); return a.map((x, i) => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—', b[i].n, b[i].n ? b[i].ppp.toFixed(2) : '—']); };
+        const th = [us + ' poss', 'PPP', them + ' poss (our D)', 'PPP'];
+        const a1 = table({ head: [['Paint touches'].concat(th)], body: split('pt') }, M, half2); y = ys2;
+        const a2 = table({ head: [['Ball reversals'].concat(th)], body: split('rev') }, M + half2 + 12, half2);
+        y = Math.max(a1, a2) + 10;
+      }
+    })();
 
     // opponent individual (short)
     ensure(90);
@@ -473,6 +530,11 @@
       columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 } }, headStyles: { fillColor: [222, 234, 252] } });
     y = doc.lastAutoTable.finalY + 10;
 
+    {
+      const evs = extra.events || [], added = evs.filter(e => e.film).length, fixed = evs.filter(e => e.filmEdit).length, nrv = Object.keys(game.reviewed || {}).length;
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+      ensure(14); doc.text('Source: live bench tracking' + (nrv || added || fixed ? ' + film review (' + [nrv ? nrv + ' possessions verified' : '', added ? added + ' plays added' : '', fixed ? fixed + ' corrected' : ''].filter(Boolean).join(', ') + ')' : '') + '. Only statistics that were recorded are shown.', M, y + 8); y += 14;
+    }
     // 6. Definitions
     doc.addPage(); y = M;
     h2('7. How each number is calculated');
@@ -570,8 +632,9 @@
     const dps = defPdfRows(r.defense || []);
     if (dps.rows.length) drawDef(doc, dps, t => { table(Object.assign({ styles: { fontSize: 7 }, headStyles: { fillColor: cw, fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
     y += 4;
-    const a2 = table({ head: [['Their defense', 'Our poss', 'Pts / poss scored']], body: r.schemes.theirD.map(x => [x.v, x.n, x.n ? n2(x.ppp) : '—']) }, M, half);
-    y = a2 + 10;
+    const ops = defPdfRows(r.offense || [], 'w');
+    if (ops.rows.length) { h2('Their Defense · our offense against it', 'Man Press > Man and Zone Press > Zone = after we break the press'); drawDef(doc, ops, t => { table(Object.assign({ styles: { fontSize: 7 }, headStyles: { fillColor: [222, 234, 252], fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; }); y += 4; }
+    void half;
 
     // individual defense by formation + rotations by formation
     doc.addPage(); y = M;
@@ -620,7 +683,7 @@
   }
   async function share(game, d, kind, extra) {
     if (kind === 'season') return shareFile(buildSeason(extra).output('blob'), 'WHS-' + (extra.level === 'jv' ? 'JV' : 'Varsity') + '-season-' + extra.season + '.pdf');
-    const doc = kind === 'advanced' ? buildAdvanced(game, d) : build(game, d, kind);
+    const doc = kind === 'advanced' ? buildAdvanced(game, d, extra) : build(game, d, kind, extra);
     return shareFile(doc.output('blob'), fileName(game, kind));
   }
   window.HLPDF = { build, buildAdvanced, buildSeason, share, shareFile, fileName };
