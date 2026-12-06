@@ -39,6 +39,12 @@
     };
   }
   /* defense by phase for PDFs: results table + rebounding / second-chance table, one row per defense used */
+  /* where the numbers come from: the live bench feed, plus any fixes made afterward (retired categories never count) */
+  function sourceText(evs) {
+    const live = e => !E.RETIRED[e.k];
+    const n = evs.filter(e => live(e) && (e.film || e.filmEdit || e.inserted)).length;
+    return 'Source: live bench feed' + (n ? ' · ' + n + ' play' + (n > 1 ? 's' : '') + ' added or corrected through edits' : '') + '. Only statistics that were recorded are shown.';
+  }
   /* a cell that carries no tracked information */
   const blankCell = v => v == null || v === '' || v === '—' || v === 0 || /^(0|0-0|0-0 \(—\)|0 \(0\)|0 \(—\)|0 \(0%\)|0 of 0 \(—\)|0 \(0\.00\)|— \(—\))$/.test(String(v));
   /* drop columns that are blank in every row (never the columns listed in keep) */
@@ -113,15 +119,15 @@
       didParseCell: c => { if (c.section === 'body' && c.column.index === 0) { c.cell.styles.textColor = c.row.index === 0 ? cwText : coText; c.cell.styles.fontStyle = 'bold'; } }
     });
 
-    // box scores: core columns always; MIN, OR, STL, BLK, FD, FT AST, SCR AST only when something was recorded
+    // box scores: core columns always; MIN, OR, STL, BLK, FD only when something was recorded
     const box = t => {
       const team = t === 'w' ? game.ours : game.opp;
       const ps = team.roster.map(r => d.players[r.id]).filter(p => p && (p.secs || p.fga || p.fta || p.reb || p.pf || p.to || p.ast || d.on[t].includes(p.id) || p.since != null)).sort(E.byNum);
       const tot = E.teamTotals(d, t);
-      const row = p => [p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, t === 'w' ? p.ftast : 0, t === 'w' ? p.sast : 0, p.stl, p.blk, p.to, p.pf, p.fd];
-      let tb = { head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', 'FT AST', 'SCR AST', 'STL', 'BLK', 'TO', 'PF', 'FD']],
-        body: ps.map(row).concat([['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, t === 'w' ? tot.ftast : 0, t === 'w' ? tot.sast : 0, tot.stl, tot.blk, tot.to, tot.pf, tot.fd]]) };
-      tb = pruneCols(tb, [0, 1, 3, 4, 5, 6, 8, 9, 14, 15]);
+      const row = p => [p.num, p.name || '', minutes(d, p), p.pts, p.fgm + '-' + p.fga, p.tpm + '-' + p.tpa, p.ftm + '-' + p.fta, p.oreb, p.reb, p.ast, p.stl, p.blk, p.to, p.pf, p.fd];
+      let tb = { head: [['#', team.name, 'MIN', 'PTS', 'FG', '3PT', 'FT', 'OR', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PF', 'FD']],
+        body: ps.map(row).concat([['', 'Team', '', tot.pts, tot.fgm + '-' + tot.fga, tot.tpm + '-' + tot.tpa, tot.ftm + '-' + tot.fta, tot.oreb, tot.reb, tot.ast, tot.stl, tot.blk, tot.to, tot.pf, tot.fd]]) };
+      tb = pruneCols(tb, [0, 1, 3, 4, 5, 6, 8, 9, 12, 13]);
       const pfCol = tb.head[0].indexOf('PF');
       table({ head: tb.head, body: tb.body,
         headStyles: { fillColor: t === 'w' ? cw : co, textColor: INK, fontStyle: 'bold' },
@@ -216,8 +222,7 @@
     // what the numbers come from: live bench tracking, and anything verified or added in film review
     function sourceNote() {
       const evs = (extra && extra.events) || [];
-      const added = evs.filter(e => e.film).length, fixed = evs.filter(e => e.filmEdit).length, nrv = Object.keys(game.reviewed || {}).length;
-      const txt = 'Source: live bench tracking' + (nrv || added || fixed ? ' + film review (' + [nrv ? nrv + ' possessions verified' : '', added ? added + ' plays added' : '', fixed ? fixed + ' corrected' : ''].filter(Boolean).join(', ') + ')' : '') + '. Only statistics that were recorded are shown.';
+      const txt = sourceText(evs);
       const pages = doc.internal.getNumberOfPages(); doc.setPage(pages);
       doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
       doc.text(txt, M, doc.internal.pageSize.getHeight() - 24);
@@ -312,7 +317,7 @@
       ['OREB after missed 2 / 3 / FT (D)', 'Offensive rebounds allowed, split by the shot that was missed. Each rebound is counted once, for the defense we were in when it happened.'],
       ['Our DRB% (D)', 'Defensive rebounds ÷ (our defensive rebounds + opponent offensive rebounds), team rebounds included.'],
       ['Rotations (D)', 'Five-man units from the substitutions entered; a possession is credited to the five on the floor at its end. Rotation matchups pair our five with their five. Individual matchups (who guarded whom) are not tracked.'],
-      ['Points responsible for (D)', 'Own points + assist points (value of the basket: 2 or 3) + screen assist points (value of the basket the screen freed up) + FT assist points (free throws made after the pass that drew the shooting foul). Shared credit, so players can add up to more than the team total.'],
+      ['Points responsible for (D)', 'Own points + assist points (the value of each basket he assisted: 2 or 3). Nothing else is added.'],
       ['Game Score (D)', 'PTS + 0.4 FGM - 0.7 FGA - 0.4 (FTA - FTM) + 0.7 OREB + 0.3 DREB + STL + 0.7 AST + 0.7 BLK - 0.4 PF - TO (Hollinger). A single-number summary of the box score; about 10 is a solid game.'],
       ['Minutes (E)', 'From the clock times entered at substitutions; time between entries is assumed continuous.'],
       ['Small samples', 'A dash (—) means not enough data yet. * marks percentages from fewer than ' + MINS.shots + ' shooting attempts. Halftime versions of this report use the same rules.']
@@ -470,57 +475,43 @@
     }
 
     // points responsible for
-    h2('Points responsible for (' + us + ')', 'own points + value of every basket or free throw they set up');
+    h2('Points responsible for (' + us + ')', 'own points + the value of every basket they assisted');
     const teamPts = d.score.w;
     const prfRows = pw.slice().sort((a, b) => b.prf - a.prf);
-    table({ head: [['Player', 'Own points (R)', 'Assists (R)', 'Assist pts (D)', 'Screen assists (R)', 'Screen assist pts (D)', 'FT assists (R)', 'FT assist pts (D)', 'Points responsible for (D)', 'Share of team pts (D)']],
-      body: prfRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.pts, p.ast, p.astPts, p.sast, p.sastPts, p.ftast, p.ftastPts, p.prf, teamPts ? (100 * p.prf / teamPts).toFixed(0) + '%' : '—']),
-      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 }, 8: { fontStyle: 'bold', fillColor: [255, 236, 236] } } });
+    table({ head: [['Player', 'Own points (R)', 'Assists (R)', 'Assist pts (D)', 'Points responsible for (D)', 'Share of team pts (D)']],
+      body: prfRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.pts, p.ast, p.astPts, p.prf, teamPts ? (100 * p.prf / teamPts).toFixed(0) + '%' : '—']),
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 }, 4: { fontStyle: 'bold', fillColor: [255, 236, 236] } } });
     y = doc.lastAutoTable.finalY + 4;
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
-    doc.text('An assist or screen assist is worth the basket it set up (2 or 3). A FT assist is worth the free throws actually made. Shares add up to more than 100% because one basket can credit the scorer, the passer and the screener.', M, y + 8);
+    doc.text('An assist is worth the basket it set up (2 or 3). Shares add up to more than 100% because one basket credits both the scorer and the passer.', M, y + 8);
     y += 16;
 
     // 3. Shot profile
     ensure(170);
-    h2('5. Shot profile', 'share of field-goal attempts, FG% and points per shot (PPS) by location, creation, defense and play type');
+    h2('5. Shot profile', 'share of field-goal attempts, FG% and points per shot (PPS) by location and play type');
     const sp = (t, key) => r.shots[t][key];
     const rowsFor = key => sp('w', key).map((g, i) => { const h = sp('o', key)[i]; const cell = x => (x.fga ? x.fgm + '/' + x.fga : '—'); const pct = x => (x.fga >= MINS.zoneFga ? p1(x.fgPct) : x.fga ? 'small' : '—'); return [g.label, cell(g), p1(g.share), pct(g), g.fga >= MINS.zoneFga ? n2(g.pps) : '—', cell(h), p1(h.share), pct(h), h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; });
     const shotHead = [['', us + ' FGM/FGA', 'Share', 'FG%', 'PPS', them + ' FGM/FGA', 'Share', 'FG%', 'PPS']];
     const half = (W - 2 * M - 12) / 2;
     ensure(150);
-    const tagged = key => ['w', 'o'].some(t => r.shots[t][key].some(g => g.label !== 'Not tagged' && g.fga));
     const cs = { styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } };
-    const blocks = [Object.assign({ head: [['Location'].concat(shotHead[0].slice(1))], body: rowsFor('zones') }, cs), { head: [['Play type'].concat(shotHead[0].slice(1))], body: rowsFor('play').concat([[r.shots.w.second.label].concat((() => { const g = r.shots.w.second, h = r.shots.o.second; return [g.fga ? g.fgm + '/' + g.fga : '—', p1(g.share), g.fga >= MINS.zoneFga ? p1(g.fgPct) : '—', g.fga >= MINS.zoneFga ? n2(g.pps) : '—', h.fga ? h.fgm + '/' + h.fga : '—', p1(h.share), h.fga >= MINS.zoneFga ? p1(h.fgPct) : '—', h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; })())]), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }]
-      .concat(tagged('creation') ? [Object.assign({ head: [['Creation (film)'].concat(shotHead[0].slice(1))], body: rowsFor('creation') }, cs)] : [])
-      .concat(tagged('contest') ? [Object.assign({ head: [['Defense on shot (film)'].concat(shotHead[0].slice(1))], body: rowsFor('contest') }, cs)] : []);
+    const blocks = [Object.assign({ head: [['Location'].concat(shotHead[0].slice(1))], body: rowsFor('zones') }, cs), { head: [['Play type'].concat(shotHead[0].slice(1))], body: rowsFor('play').concat([[r.shots.w.second.label].concat((() => { const g = r.shots.w.second, h = r.shots.o.second; return [g.fga ? g.fgm + '/' + g.fga : '—', p1(g.share), g.fga >= MINS.zoneFga ? p1(g.fgPct) : '—', g.fga >= MINS.zoneFga ? n2(g.pps) : '—', h.fga ? h.fgm + '/' + h.fga : '—', p1(h.share), h.fga >= MINS.zoneFga ? p1(h.fgPct) : '—', h.fga >= MINS.zoneFga ? n2(h.pps) : '—']; })())]), styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'normal', cellWidth: 92 } } }];
     for (let i = 0; i < blocks.length; i += 2) { const ys = y; const a = table(blocks[i], M, half); y = ys; const b = blocks[i + 1] ? table(blocks[i + 1], M + half + 12, half) : a; y = Math.max(a, b) + 6; }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
-    doc.text('FG% and PPS are shown once a group has at least ' + MINS.zoneFga + ' attempts. C&S / OTD, Open / Contested and play type only cover shots you tagged; "Not tagged" shows how many were left blank.', M, y + 8); y += 14;
+    doc.text('FG% and PPS are shown once a group has at least ' + MINS.zoneFga + ' attempts. Play type comes from the FB / BLOB tags; everything else is half court.', M, y + 8); y += 14;
 
-    // film review breakdown: only what was logged with the film detail tools or in film review
+    // player defense taps (on-ball, deflections, loose balls, missed box-outs): only when they were logged
     (() => {
       const wp = Object.values(d.players).filter(p => p.t === 'w');
-      const evalRows = wp.filter(p => p.ob.n || p.co.n || p.defl || p.boxmiss || p.lb).sort(E.byNum);
-      const anyTouch = d.possList.some(x => x.pt || x.rev);
-      if (!evalRows.length && !anyTouch) return;
-      doc.addPage(); y = M;
-      h2('Film review breakdown', 'detail logged with the film detail tools or in film review; nothing here comes from estimates');
-      if (evalRows.length) {
-        let tb = { head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight line', 'Closeout good', 'Beat L', 'Beat R', 'Open shot', 'Deflections', 'Loose balls', 'Missed box-outs']],
-          body: evalRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.fpu || '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '', p.co.n ? p.co.good + '/' + p.co.n : '', p.co.bl || '', p.co.br || '', p.co.open || '', p.defl || '', p.lb || '', p.boxmiss || '']) };
-        tb = pruneCols(tb, [0]);
-        table({ head: tb.head, body: tb.body, headStyles: { fillColor: cw }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 110 } } });
-        y = doc.lastAutoTable.finalY + 10;
-      }
-      if (anyTouch) {
-        const half2 = (W - 2 * M - 12) / 2, ys2 = y;
-        const split = key => { const a = E.touchSplits(d, key, null, 'w'), b = E.touchSplits(d, key, null, 'o'); return a.map((x, i) => [x.label, x.n, x.n ? x.ppp.toFixed(2) : '—', b[i].n, b[i].n ? b[i].ppp.toFixed(2) : '—']); };
-        const th = [us + ' poss', 'PPP', them + ' poss (our D)', 'PPP'];
-        const a1 = table({ head: [['Paint touches'].concat(th)], body: split('pt') }, M, half2); y = ys2;
-        const a2 = table({ head: [['Ball reversals'].concat(th)], body: split('rev') }, M + half2 + 12, half2);
-        y = Math.max(a1, a2) + 10;
-      }
+      const evalRows = wp.filter(p => p.ob.n || p.defl || p.boxmiss || p.lb).sort(E.byNum);
+      if (!evalRows.length) return;
+      ensure(120);
+      h2(game.ours.name + ' player defense', 'from the player defense taps');
+      let tb = { head: [['Player', 'On-ball good', 'Forced pickup', 'Beat L', 'Beat R', 'Straight line', 'Deflections', 'Loose balls', 'Missed box-outs']],
+        body: evalRows.map(p => ['#' + p.num + ' ' + (p.name || ''), p.ob.n ? p.ob.good + '/' + p.ob.n : '', p.ob.fpu || '', p.ob.bl || '', p.ob.br || '', p.ob.sl || '', p.defl || '', p.lb || '', p.boxmiss || '']) };
+      tb = pruneCols(tb, [0]);
+      table({ head: tb.head, body: tb.body, headStyles: { fillColor: cw }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 110 } } });
+      y = doc.lastAutoTable.finalY + 10;
     })();
 
     // opponent individual (short)
@@ -531,9 +522,8 @@
     y = doc.lastAutoTable.finalY + 10;
 
     {
-      const evs = extra.events || [], added = evs.filter(e => e.film).length, fixed = evs.filter(e => e.filmEdit).length, nrv = Object.keys(game.reviewed || {}).length;
       doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
-      ensure(14); doc.text('Source: live bench tracking' + (nrv || added || fixed ? ' + film review (' + [nrv ? nrv + ' possessions verified' : '', added ? added + ' plays added' : '', fixed ? fixed + ' corrected' : ''].filter(Boolean).join(', ') + ')' : '') + '. Only statistics that were recorded are shown.', M, y + 8); y += 14;
+      ensure(14); doc.text(sourceText(extra.events || []), M, y + 8); y += 14;
     }
     // 6. Definitions
     doc.addPage(); y = M;
@@ -592,8 +582,8 @@
     const pg = (p, k) => (p.gp ? (p[k] / p.gp).toFixed(1) : '—');
     const nm = p => '#' + p.num + ' ' + (p.name || '');
     h2('Players · per game', 'averages over games played');
-    table({ head: [['Player', 'GP', 'MIN', 'PTS', 'REB', 'OREB', 'AST', 'SCR AST', 'FT AST', 'STL', 'BLK', 'TO', 'PF', 'FD', 'CHG', 'PRF', '+/- (total)']],
-      body: ps.map(p => [nm(p), p.gp, (p.min / p.gp).toFixed(1), pg(p, 'pts'), pg(p, 'reb'), pg(p, 'oreb'), pg(p, 'ast'), pg(p, 'sast'), pg(p, 'ftast'), pg(p, 'stl'), pg(p, 'blk'), pg(p, 'to'), pg(p, 'pf'), pg(p, 'fd'), p.chg, pg(p, 'prf'), sg(p.pm)]),
+    table({ head: [['Player', 'GP', 'MIN', 'PTS', 'REB', 'OREB', 'AST', 'STL', 'BLK', 'TO', 'PF', 'FD', 'CHG', 'PRF', '+/- (total)']],
+      body: ps.map(p => [nm(p), p.gp, (p.min / p.gp).toFixed(1), pg(p, 'pts'), pg(p, 'reb'), pg(p, 'oreb'), pg(p, 'ast'), pg(p, 'stl'), pg(p, 'blk'), pg(p, 'to'), pg(p, 'pf'), pg(p, 'fd'), p.chg, pg(p, 'prf'), sg(p.pm)]),
       headStyles: { fillColor: cw }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 } } });
     y = doc.lastAutoTable.finalY + 10;
     h2('Players · shooting and season totals');
@@ -601,7 +591,7 @@
       body: ps.map(p => [nm(p), p.min.toFixed(0), p.pts, p.fgm + '-' + p.fga, p1(p.fga ? p.fgm / p.fga : null), p.tpm + '-' + p.tpa, p1(p.tpa ? p.tpm / p.tpa : null), p.ftm + '-' + p.fta, p1(p.fta ? p.ftm / p.fta : null), p1(p.efg) + (p.smallShots ? '*' : ''), p1(p.ts) + (p.smallShots ? '*' : ''), p1(p.fga ? p.tpa / p.fga : null), n2(p.fga ? p.fta / p.fga : null), p.reb, p.ast, p.to, p.prf]),
       headStyles: { fillColor: cw }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 } } });
     y = doc.lastAutoTable.finalY + 4;
-    note('* fewer than ' + MINS.shots + ' shooting attempts. PRF = points responsible for (own points + points from assists, screen assists and FT assists).');
+    note('* fewer than ' + MINS.shots + ' shooting attempts. PRF = points responsible for (own points + the value of each basket he assisted).');
 
     // players: advanced
     doc.addPage(); y = M;
@@ -620,9 +610,9 @@
     y = doc.lastAutoTable.finalY + 4;
     note('Shaded = team leader. APM ' + (r.apm ? 'uses ' + r.apm.poss + ' possessions from ' + G + ' game(s); it gets more reliable as the season grows.' : 'appears once the season has ' + MINS.apmPoss + '+ possessions.'));
     h2('Points responsible for (season)');
-    table({ head: [['Player', 'Own pts', 'Assists', 'Assist pts', 'Screen assists', 'Screen ast pts', 'FT assists', 'FT ast pts', 'PRF total', 'PRF / game', 'Share of team pts']],
-      body: ps.slice().sort((a, b) => b.prf - a.prf).map(p => [nm(p), p.pts, p.ast, p.astPts, p.sast, p.sastPts, p.ftast, p.ftastPts, p.prf, (p.prf / p.gp).toFixed(1), T.pts ? (100 * p.prf / T.pts).toFixed(0) + '%' : '—']),
-      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 }, 8: { fontStyle: 'bold', fillColor: [255, 236, 236] } } });
+    table({ head: [['Player', 'Own pts', 'Assists', 'Assist pts', 'PRF total', 'PRF / game', 'Share of team pts']],
+      body: ps.slice().sort((a, b) => b.prf - a.prf).map(p => [nm(p), p.pts, p.ast, p.astPts, p.prf, (p.prf / p.gp).toFixed(1), T.pts ? (100 * p.prf / T.pts).toFixed(0) + '%' : '—']),
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 100 }, 4: { fontStyle: 'bold', fillColor: [255, 236, 236] } } });
     y = doc.lastAutoTable.finalY + 10;
 
     // team play: schemes, touches, shot profile, lineups

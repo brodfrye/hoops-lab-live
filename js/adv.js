@@ -74,8 +74,6 @@
       fga,
       zones: [grp('At the rim', s => z(s) === 'Rim'), grp('Paint (non-rim)', s => z(s) === 'Paint'), grp('Midrange', s => z(s) === 'Midrange'),
         grp('Corner 3', s => z(s) === 'Corner 3'), grp('Above-the-break 3', s => z(s) === 'Wing 3' || z(s) === 'Top 3'), grp('No spot (quick entry)', s => z(s) == null)],
-      creation: [grp('Catch & shoot', s => s.cre === 'CS'), grp('Off the dribble', s => s.cre === 'OTD'), grp('Not tagged', s => !s.cre)],
-      contest: [grp('Open', s => s.contest === 'Open'), grp('Contested', s => s.contest === 'Contested'), grp('Not tagged', s => !s.contest)],
       play: [grp('Half court', s => !s.play)].concat(E.PLAY_TYPES.map(p => grp(p, s => s.play === p))),
       second: grp('After offensive rebound', s => s.second)
     };
@@ -95,7 +93,7 @@
         const gmsc = p.pts + 0.4 * p.fgm - 0.7 * p.fga - 0.4 * (p.fta - p.ftm) + 0.7 * p.oreb + 0.3 * (p.reb - p.oreb) + p.stl + 0.7 * p.ast + 0.7 * p.blk - 0.4 * p.pf - p.to;
         return {
           id: p.id, num: p.num, name: p.name, min: minutes(d, p), pts: p.pts, reb: p.reb, oreb: p.oreb, fd: p.fd, defl: p.defl, chg: p.chg, lb: p.lb, fpu: p.ob.fpu, ast: p.ast, to: p.to, stl: p.stl, blk: p.blk, pf: p.pf,
-          fgm: p.fgm, fga: p.fga, tpm: p.tpm, tpa: p.tpa, ftm: p.ftm, fta: p.fta, ftast: p.ftast, pm: p.pm,
+          fgm: p.fgm, fga: p.fga, tpm: p.tpm, tpa: p.tpa, ftm: p.ftm, fta: p.fta, pm: p.pm,
           onPossO: onO.length, onPossD: onD.length, offPossO: offO.length, offPossD: offD.length,
           onPtsO: sum(onO, x => x.pts), onPtsD: sum(onD, x => x.pts), offPtsO: sum(offO, x => x.pts), offPtsD: sum(offD, x => x.pts),
           onOrtg: onO.length >= MIN.possOn ? r100(onO) : null, onDrtg: onD.length >= MIN.possOn ? r100(onD) : null, onNet, offNet,
@@ -107,8 +105,8 @@
           orbPct: p.orebOpp >= MIN.rebChances ? 100 * p.oreb / p.orebOpp : null, drbPct: p.drebOpp >= MIN.rebChances ? 100 * (p.reb - p.oreb) / p.drebOpp : null,
           chaos: chaosEv, chaosRate: t === 'w' && onD.length >= MIN.possOn ? 100 * chaosEv / onD.length : null,
           gmsc, astTo: p.to ? p.ast / p.to : null,
-          sast: p.sast, astPts: p.astPts, sastPts: p.sastPts, ftastPts: p.ftastPts,
-          prf: p.pts + p.astPts + p.sastPts + p.ftastPts // points responsible for: own points + points from baskets / FTs they set up
+          astPts: p.astPts,
+          prf: p.pts + p.astPts // points responsible for: own points + the 2 or 3 points of each basket he assisted
         };
       });
   }
@@ -305,8 +303,7 @@
       merged: m, games: gameLog.sort((a, b) => (a.date || '').localeCompare(b.date || '')), nGames: list.length,
       record: { w: finals.filter(g => g.result === 'W').length, l: finals.filter(g => g.result === 'L').length, t: finals.filter(g => g.result === 'T').length, inProgress: gameLog.length - finals.length },
       defense: defSchemes(m), offense: offSchemes(m), playerDef: playerDefByPhase(m, Object.values(rosterW)), lineupsDef: lineupsByPhase(m), matchups: lineupMatchups(m),
-      schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) },
-      touches: { ptW: E.touchSplits(m, 'pt', null, 'w'), ptO: E.touchSplits(m, 'pt', null, 'o'), revW: E.touchSplits(m, 'rev', null, 'w'), revO: E.touchSplits(m, 'rev', null, 'o') }
+      schemes: { ourD: E.pppBy(m, 'o', 'ourD', E.OUR_D), theirD: E.pppBy(m, 'w', 'theirD', E.THEIR_D) }
     });
   }
 

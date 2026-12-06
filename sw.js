@@ -1,5 +1,5 @@
 /* Hoops Lab Live service worker: keeps the whole app available with no connection. */
-const VERSION = 'hoopslab-live-v2.0.0';
+const VERSION = 'hoopslab-live-v2.1.0';
 const FILES = [
   './', './index.html', './manifest.webmanifest',
   './js/engine.js', './js/db.js', './js/ui.js', './js/pdf.js', './js/adv.js',
