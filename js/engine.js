@@ -104,7 +104,10 @@
     else { const v = ph(d.theirD); d.oph = v; d.cur.dStart = v; markPhase(d, v, 'w'); }
   }
   /* a defense tapped before anything has happened in the possession is the defense that possession started in */
-  function freshStart(d, t, v) { if (d.poss === t && !d.cur.acts && !d.curPts) { const v2 = d.cur.live && LIVE_HALF[v] ? LIVE_HALF[v] : v; d.cur.segs = {}; d.cur.dStart = v2; d.cur.broken = false; return v2; } return v; }
+  /* a defense tapped before anything has happened in the possession is the defense that possession started in.
+     A tap is the coach saying what is on the floor, so it is honored as is, even a press after a live ball
+     (only the press carried over from the previous possession drops to 23 / Man on a live-ball start) */
+  function freshStart(d, t, v) { if (d.poss === t && !d.cur.acts && !d.curPts) { d.cur.segs = {}; d.cur.dStart = v; d.cur.broken = false; } return v; }
   function countDefPoss() { /* defensive possessions are counted from the possession list (defAgg) */ }
 
   /* on-court list is always kept in jersey order, whatever order players came in */
