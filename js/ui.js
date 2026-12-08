@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '2.3.0';
+  const APP_VERSION = '2.3.1';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -868,7 +868,8 @@
       const ids = (r.evIds || []).filter(id => idx[id] != null).sort((a, b) => idx[a] - idx[b]);
       const real = ids.filter(id => !RV_HOUSE[S.events[idx[id]].k]);
       if (!real.length) { carry = carry.concat(ids); return; }
-      out.push({ rec: r, ids: carry.concat(ids).sort((a, b) => idx[a] - idx[b]), key: real[0], first: real[0], last: real[real.length - 1], real, idx }); carry = [];
+      const core = real.filter(id => S.events[idx[id]].k !== 'ast'); // an assist trails its basket; plays added "inside" go before the basket
+      out.push({ rec: r, ids: carry.concat(ids).sort((a, b) => idx[a] - idx[b]), key: real[0], first: real[0], last: (core.length ? core : real)[(core.length ? core : real).length - 1], real, idx }); carry = [];
     });
     if (carry.length && out.length) out[out.length - 1].ids = out[out.length - 1].ids.concat(carry);
     return out;

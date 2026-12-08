@@ -172,7 +172,10 @@
         else d.lastShot = { pid: ev.pid, made: false, three: !!ev.three, team: q.t, shotId: ev.id, open: true, z: zs, sc: d.cur.oreb > 0 };
         break;
       }
-      case 'ast': { const q = P(ev.pid); if (q) { q.ast++; q.astPts += shotVal(d); say('Assist ' + tag(q)); } break; }
+      case 'ast': { const q = P(ev.pid); if (q) { q.ast++; q.astPts += shotVal(d); say('Assist ' + tag(q)); }
+        // the basket ended its possession before the assist was entered: file the assist with that possession
+        if (d.lastShot && d.lastShot.made) { for (let i = d.possList.length - 1; i >= 0 && i >= d.possList.length - 3; i--) if ((d.possList[i].evIds || []).includes(d.lastShot.id)) { owner = d.possList[i]; break; } }
+        break; }
       case 'blk': { const q = P(ev.pid); if (q) { q.blk++; if (q.t === 'w' && d.poss === 'o') segPl(segOf(d, d.dph), q.id).blk++; say(tag(q) + ' · block'); } break; }
       case 'reb': {
         const off = ev.team === d.poss; d.cur.acts++;
