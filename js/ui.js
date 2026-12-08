@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '2.4.1';
+  const APP_VERSION = '2.5.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -750,8 +750,8 @@
     }
     if (o === 'edit') return vEdit();
     if (o === 'review') return vReview();
-    if (o === 'theirdef') return '<div class="overlay"><div class="row"><h1>Their Defense · our offense</h1><span class="small muted">a press counts until we break it, then their half-court defense takes over</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.offSchemes(d), 'w') + theirFlow(window.HLA.theirDFlow(d)) + '</div></div>';
-    if (o === 'defense') return '<div class="overlay"><div class="row"><h1>Our Defense</h1><span class="small muted">a press counts until it is broken, then the half-court defense takes over</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.defSchemes(d)) + '</div></div>';
+    if (o === 'theirdef') return '<div class="overlay"><div class="row"><h1>Their Defense · our offense</h1><span class="small muted">one row per defense · each possession counts once · press rows include what happened after we broke it</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.offSchemes(d), 'w') + theirFlow(window.HLA.theirDFlow(d)) + '</div></div>';
+    if (o === 'defense') return '<div class="overlay"><div class="row"><h1>Our Defense</h1><span class="small muted">one row per defense · each possession counts once · press rows include what happened after the break</span>' + closeBtn() + '</div><div class="scroll" style="flex:1">' + defTable(window.HLA.defSchemes(d)) + '</div></div>';
     if (o === 'tosnap') return S.snapId ? vTimeout() : vSnap();
     if (o === 'plays') return vPlays();
     return '';
@@ -813,7 +813,7 @@
   }
   function addMissingReb(afterId) { startInsert(afterId); if (!S.insert) return; const r = REB(); S.mode = r.mode; S.pend = {}; render(); toast('Pick the rebounder · then tap Done'); }
   /* ---------- defense by scheme: one table for the live overlay and the season screen ---------- */
-  const phLab = k => { const f = E.PHASES.find(x => x[0] === k); return f ? f[1] : String(k); };
+  const phLab = k => E.phaseName(k);
   const sName = v => String(v).replace(/\b[a-z]/g, c => c.toUpperCase());
   function defTable(rows, side) {
     const O = side === 'w';
@@ -830,11 +830,11 @@
       sec('Rebounding & second chances'),
       ['Our DRB%', r => pc(r.drbPct), r => r.drbPct, 'high'], ['Off. rebounds allowed', r => r.oreb, null], ['  after missed 2', r => r.oreb2, null], ['  after missed 3', r => r.oreb3, null], ['  after missed FT', r => r.orebFt, null],
       ['2nd-chance opps', r => r.scOpp, null], ['2nd-chance FG', r => r.scFgm + '-' + r.scFga + (r.scFga ? ' (' + pc(r.scFgPct) + ')' : ''), null], ['2nd-chance pts', r => r.sc, r => r.sc, 'low'], ['% of pts on 2nd chances', r => pc(r.scShare), r => r.scShare, 'low']]
-      .concat(anyPress ? [sec('Press'), ['Possessions faced', r => (r.press ? r.faced : '—'), null], ['Turnover before half court', r => (r.press ? r.pressTO + ' (' + pc(r.pressTOPct) + ')' : '—'), r => (r.press ? r.pressTOPct : null), 'high'], ['Broken (crossed half court)', r => (r.press ? r.broken + ' (' + pc(r.breakPct) + ')' : '—'), r => (r.press ? r.breakPct : null), 'low'], ['  broken into a fast break (pts)', r => (r.press ? r.fbBrk + ' (' + r.fbBrkPts + ' pts)' : '—'), null]] : [])
+      .concat(anyPress ? [sec('Press'), ['Possessions faced', r => (r.press ? r.faced : '—'), null], ['Turnover before half court', r => (r.press ? r.pressTO + ' (' + pc(r.pressTOPct) + ')' : '—'), r => (r.press ? r.pressTOPct : null), 'high'], ['Broken (crossed half court)', r => (r.press ? r.broken + ' (' + pc(r.breakPct) + ')' : '—'), r => (r.press ? r.breakPct : null), 'low'], ['  broken into a fast break (pts)', r => (r.press ? r.fbBrk + ' (' + r.fbBrkPts + ' pts)' : '—'), null], ['  after the break: pts allowed (PPP)', r => (r.press && r.aftPoss ? r.aftPts + ' in ' + r.aftPoss + ' poss (' + f1(r.aftPpp) + ')' : '—'), null]] : [])
       .concat(anyBlob ? [sec('Baseline out of bounds (BLOB)'), ['BLOB possessions', r => r.blobPoss, null], ['BLOB points (pts / poss)', r => r.blobPoss ? r.blobPts + ' (' + f1(r.blobPpp) + ')' : '—', null]] : []);
     if (O) { // same numbers seen from our offense: rename and flip which direction is good
       const OFF = { 'Points allowed': 'Points scored', 'Opp FG': 'Our FG', 'Opp 2PT': 'Our 2PT', 'Opp 3PT': 'Our 3PT', 'Opp eFG%': 'Our eFG%', 'Turnovers forced': 'Our turnovers', 'TO per poss': 'TO per poss', 'Fouls (shooting)': 'Their fouls (shooting)', 'Fouls per 10 poss': 'Their fouls per 10 poss', 'Opp FT': 'Our FT',
-        'Our DRB%': 'Our ORB%', 'Off. rebounds allowed': 'Our off. rebounds', '% of pts on 2nd chances': '% of our pts on 2nd chances', 'Possessions faced': 'Press possessions', 'Turnover before half court': 'We turned it over before half court', 'Broken (crossed half court)': 'We broke it (crossed half court)', 'broken into a fast break (pts)': 'we broke it into a fast break (pts)', 'BLOB possessions': 'Our BLOB possessions', 'BLOB points (pts / poss)': 'Our BLOB points (pts / poss)' };
+        'Our DRB%': 'Our ORB%', 'Off. rebounds allowed': 'Our off. rebounds', '% of pts on 2nd chances': '% of our pts on 2nd chances', 'Possessions faced': 'Press possessions', 'Turnover before half court': 'We turned it over before half court', 'Broken (crossed half court)': 'We broke it (crossed half court)', 'broken into a fast break (pts)': 'we broke it into a fast break (pts)', 'after the break: pts allowed (PPP)': 'after we broke it: our pts (PPP)', 'BLOB possessions': 'Our BLOB possessions', 'BLOB points (pts / poss)': 'Our BLOB points (pts / poss)' };
       for (let i = 0; i < cols.length; i++) { const c = cols[i]; if (c[0] === '§') continue; const h = c[0]; const nh = OFF[h.trim()] ? (h.startsWith('  ') ? '  ' : '') + OFF[h.trim()] : h;
         const fn = h.trim() === 'Our DRB%' ? (r => pc(r.orbPct)) : c[1], vf = h.trim() === 'Our DRB%' ? (r => r.orbPct) : c[2];
         cols[i] = [nh, fn, vf, c[3] === 'low' ? 'high' : c[3] === 'high' ? 'low' : c[3]]; }
@@ -848,7 +848,7 @@
     return '<table class="box"><thead><tr><th>' + (O ? 'Their Defense' : 'Our Defense') + '</th>' + used.map(r => '<th style="font-size:14px">' + esc(r.label) + '</th>').join('') + '</tr></thead><tbody>' +
       cols.map(([h, f, val]) => h === '§' ? '<tr><td colspan="' + (used.length + 1) + '" class="lbl" style="padding-top:12px">' + esc(f) + '</td></tr>' :
         '<tr><td style="font-weight:700' + (h.startsWith('  ') ? ';padding-left:22px;font-weight:600' : '') + '">' + esc(h.trim()) + '</td>' + used.map(r => { const isBest = val && best[h] != null && r.poss >= 5 && val(r) === best[h]; return '<td style="' + (isBest ? 'color:#3DD6A0;font-weight:800' : '') + '">' + f(r) + '</td>'; }).join('') + '</tr>').join('') +
-      '</tbody></table>' + (O ? '<p class="small muted">Green = best for us among their defenses with 5+ possessions. Man Press → Man and Zone Press → Zone are the rest of a possession after we break the press. A press only counts on a dead-ball inbound: after a defensive rebound or a steal it counts as their half-court defense (Man / Zone), or Transition O if tagged FB. A press is "broken" when we cross half court (the tap), or when we push a set press into a fast break (FB); a turnover before that is a press win for them.</p>' : '<p class="small muted">Green = best among defenses with 5+ possessions. 22 → 23 Zone is the rest of a possession after the press is broken (its own defense, not 23 Zone). A press only counts on a dead-ball inbound (after our basket, made FT, or a dead-ball turnover). After a defensive rebound or a steal it counts as 23 Zone (or Man for the 90), or Transition D if tagged FB. A set press is "broken" when they cross half court (the tap) or push it into a fast break (FB, its points stay with the press); a turnover before that is a press win.</p>');
+      '</tbody></table>' + (O ? '<p class="small muted">Green = best for us among their defenses with 5+ possessions. Each possession counts once; a press row includes what happened after we broke it. A press only counts on a dead-ball inbound: after a defensive rebound or a steal it counts as their half-court defense (Man / Zone), or Transition O if tagged FB. A press is "broken" when we cross half court (the tap), or when we push a set press into a fast break (FB); a turnover before that is a press win for them.</p>' : '<p class="small muted">Green = best among defenses with 5+ possessions. Each possession counts once; a press row includes the whole possession, and the press lines below split out what happened after the break. A press only counts on a dead-ball inbound (after our basket, made FT, or a dead-ball turnover). After a defensive rebound or a steal it counts as 23 Zone (or Man for the 90), or Transition D if tagged FB. A set press is "broken" when they cross half court (the tap) or push it into a fast break (FB, its points stay with the press); a turnover before that is a press win.</p>');
   }
   /* how their defense changed during the game */
   function theirFlow(f) {

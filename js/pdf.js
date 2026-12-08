@@ -63,9 +63,9 @@
     const pc = v => (v == null ? '—' : (100 * v).toFixed(0) + '%'), f2 = v => (v == null ? '—' : v.toFixed(2));
     const hk = arrowHooks(rows.map(r => r.label)), L = r => hk.text(r.label);
     const anyPress = rows.some(r => r.press), anyBlob = rows.some(r => r.blobPoss);
-    let res = { head: [[O ? 'Their Defense' : 'Our Defense', 'Poss', 'Pts', 'PPP', 'FG (%)', '2PT', '3PT', 'eFG%', (O ? 'Our TO' : 'TO forced') + ' (per poss)', O ? 'Their fouls (shoot.)' : 'Fouls (shoot.)', 'FT'].concat(anyPress ? (O ? ['Press: our TO before half ct', 'We broke press', 'into a FB (pts)'] : ['Press: TO before half ct', 'Press broken', 'into a FB (pts)']) : [])],
+    let res = { head: [[O ? 'Their Defense' : 'Our Defense', 'Poss', 'Pts', 'PPP', 'FG (%)', '2PT', '3PT', 'eFG%', (O ? 'Our TO' : 'TO forced') + ' (per poss)', O ? 'Their fouls (shoot.)' : 'Fouls (shoot.)', 'FT'].concat(anyPress ? (O ? ['Press: our TO before half ct', 'We broke press', 'into a FB (pts)', 'After the break: pts (PPP)'] : ['Press: TO before half ct', 'Press broken', 'into a FB (pts)', 'After the break: pts allowed (PPP)']) : [])],
       body: rows.map(r => [L(r), r.poss, r.pts, f2(r.ppp), r.fgm + '-' + r.fga + ' (' + pc(r.fgPct) + ')', r.twoM + '-' + r.twoA, r.tpm + '-' + r.tpa, pc(r.efg), r.to + ' (' + pc(r.toPct) + ')', r.pf + ' (' + r.spf + ')', r.ftm + '-' + r.fta]
-        .concat(anyPress ? [r.press ? r.pressTO + ' of ' + r.faced + ' (' + pc(r.pressTOPct) + ')' : '', r.press ? r.broken + ' of ' + r.faced + ' (' + pc(r.breakPct) + ')' : '', r.press && r.fbBrk ? r.fbBrk + ' (' + r.fbBrkPts + ' pts)' : ''] : [])) };
+        .concat(anyPress ? [r.press ? r.pressTO + ' of ' + r.faced + ' (' + pc(r.pressTOPct) + ')' : '', r.press ? r.broken + ' of ' + r.faced + ' (' + pc(r.breakPct) + ')' : '', r.press && r.fbBrk ? r.fbBrk + ' (' + r.fbBrkPts + ' pts)' : '', r.press && r.aftPoss ? r.aftPts + ' in ' + r.aftPoss + ' (' + f2(r.aftPpp) + ')' : ''] : [])) };
     let reb = { head: [['Rebounding & 2nd chances', O ? 'Our ORB%' : 'Our DRB%', O ? 'Our OREB' : 'OREB allowed', 'after missed 2', 'after missed 3', 'after missed FT', '2nd-ch opps', '2nd-ch FG (%)', '2nd-ch pts', '% of pts'].concat(anyBlob ? ['BLOB poss', 'BLOB pts (PPP)'] : [])],
       body: rows.map(r => [L(r), pc(O ? r.orbPct : r.drbPct), r.oreb, r.oreb2, r.oreb3, r.orebFt, r.scOpp, r.scFgm + '-' + r.scFga + (r.scFga ? ' (' + pc(r.scFgPct) + ')' : ''), r.sc, pc(r.scShare)]
         .concat(anyBlob ? [r.blobPoss || '', r.blobPoss ? r.blobPts + ' (' + f2(r.blobPpp) + ')' : ''] : [])) };
@@ -311,7 +311,7 @@
       ['Assist % (D)', '100 × AST ÷ (team field goals made while on the floor - own field goals made). Shown when that base is ' + MINS.astBase + '+.'],
       ['Turnover % (D)', '100 × TO ÷ (FGA + 0.44 × FTA + TO).'],
       ['ORB% / DRB% individual (D)', '100 × player offensive (defensive) rebounds ÷ rebound chances while on the floor. Shown at ' + MINS.rebChances + '+ chances.'],
-      ['Defensive formations (D)', 'Each opponent possession is split by the defense we were in: Man, 23 Zone, 22 Press, 22-to-23 Zone (the rest of a possession after the 22 press is broken, its own defense, not 23 Zone), 90 Press, 90-to-Man, and Transition D. A press only counts when the possession starts on a dead ball (after our basket, a made last FT or a dead-ball turnover). A possession that starts live (defensive rebound, steal, opening tip) with a press selected counts as 23 Zone (or Man for the 90), or as Transition D when tagged FB. A broken press possession counts once for the press and once for the defense after the break.'],
+      ['Defensive formations (D)', 'Each opponent possession counts once, for the defense it started in: Man, 23 Zone, 22 Press (into 23), 90 Press (into Man), any added defense (e.g. 1-3-1) and Transition D. A press row covers the whole possession, before and after the break; the Press broken tap splits it inside the press columns (turnovers before half court, broken, and what the half-court defense allowed after the break). A press only counts when the possession starts on a dead ball (after our basket, a made last FT or a dead-ball turnover). A possession that starts live (defensive rebound, steal, opening tip) with a press selected counts as 23 Zone (or Man for the 90), or as Transition D when tagged FB.'],
       ['Press broken / TO before half court (D)', 'Faced = opponent possessions that started in a set press (dead-ball inbound). Broken = the opponent crossed half court (the Press broken tap), or pushed the set press into a fast break (FB tag; those points stay with the press and are also shown as broken into a fast break). TO before half court = a turnover or steal while still in the press, before any break.'],
       ['Second chances (D)', '2nd-chance opps = offensive rebounds allowed. 2nd-chance FG = shots taken after an offensive rebound on the same possession. 2nd-chance pts = points scored after an offensive rebound. % of pts = 2nd-chance pts ÷ points allowed in that defense.'],
       ['OREB after missed 2 / 3 / FT (D)', 'Offensive rebounds allowed, split by the shot that was missed. Each rebound is counted once, for the defense we were in when it happened.'],
@@ -389,13 +389,13 @@
     // 2. Our defense by formation
     const ph = A.defSchemes(d), dp = defPdfRows(ph);
     if (dp.rows.length) {
-      h2('2. Our Defense by formation', '22-to-23 Zone = after the press is broken; a press counts only on a dead-ball inbound; FB off a live ball = Transition D'); y -= 0;
+      h2('2. Our Defense by formation', 'each possession counts once; a press row includes what happened after the break; a press counts only on a dead-ball inbound'); y -= 0;
       drawDef(doc, dp, t => { ensure(60); table(Object.assign({ styles: { fontSize: 7.2 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
       y += 4;
     }
     const op = defPdfRows(A.offSchemes(d), 'w');
     if (op.rows.length) {
-      h2('Their Defense · our offense against it', 'Man Press > Man and Zone Press > Zone = after we break the press; FB off a live ball = Transition O');
+      h2('Their Defense · our offense against it', 'each possession counts once; a press row includes what happened after we broke it');
       drawDef(doc, op, t => { ensure(60); table(Object.assign({ styles: { fontSize: 7.2 }, headStyles: { fillColor: co }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
       const flow = A.theirDFlow(d);
       if (flow.changes.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED); const lines = doc.splitTextToSize('Their defense changes: ' + flow.changes.map(c => c.v + ' (' + (c.half > 1 ? '2nd' : '1st') + ' ' + E.fmtClock(c.clock) + ', ' + c.w + '-' + c.o + ')').join(' · '), W - 2 * M); doc.text(lines, M, y + 6); y += lines.length * 9 + 8; }
@@ -618,12 +618,12 @@
     // team play: schemes, touches, shot profile, lineups
     doc.addPage(); y = M;
     const half = (W - 2 * M - 12) / 2; let ys;
-    h2('Our Defense by formation', '22-to-23 Zone = after the press is broken; a press counts only on a dead-ball inbound; each stat counts once');
+    h2('Our Defense by formation', 'each possession counts once; a press row includes what happened after the break');
     const dps = defPdfRows(r.defense || []);
     if (dps.rows.length) drawDef(doc, dps, t => { table(Object.assign({ styles: { fontSize: 7 }, headStyles: { fillColor: cw, fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; });
     y += 4;
     const ops = defPdfRows(r.offense || [], 'w');
-    if (ops.rows.length) { h2('Their Defense · our offense against it', 'Man Press > Man and Zone Press > Zone = after we break the press'); drawDef(doc, ops, t => { table(Object.assign({ styles: { fontSize: 7 }, headStyles: { fillColor: [222, 234, 252], fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; }); y += 4; }
+    if (ops.rows.length) { h2('Their Defense · our offense against it', 'each possession counts once; a press row includes what happened after we broke it'); drawDef(doc, ops, t => { table(Object.assign({ styles: { fontSize: 7 }, headStyles: { fillColor: [222, 234, 252], fontSize: 6.4 }, columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 104 } } }, t)); y = doc.lastAutoTable.finalY + 6; }); y += 4; }
     void half;
 
     // individual defense by formation + rotations by formation

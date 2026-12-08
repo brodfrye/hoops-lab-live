@@ -121,7 +121,7 @@
       oreb: g('oreb'), oreb2: g('oreb2'), oreb3: g('oreb3'), orebFt: g('orebFt'), dreb: g('dreb'), orbPct: div(g('oreb'), g('oreb') + g('dreb')), drbPct: div(g('dreb'), g('oreb') + g('dreb')),
       scOpp: g('scOpp'), scFgm: g('scFgm'), scFga: g('scFga'), scFgPct: div(g('scFgm'), g('scFga')), sc: g('sc'), scShare: div(g('sc'), pts),
       to: g('to'), stl: g('stl'), toPct: div(g('to'), poss), pf: g('pf'), spf: g('spf'), pfPer10: poss ? 10 * g('pf') / poss : null,
-      faced: g('faced'), broken: g('broken'), breakPct: div(g('broken'), g('faced')), pressTO: g('pressTO'), pressTOPct: div(g('pressTO'), g('faced')), fbBrk: g('fbBrk'), fbBrkPts: g('fbBrkPts'),
+      faced: g('faced'), broken: g('broken'), breakPct: div(g('broken'), g('faced')), pressTO: g('pressTO'), pressTOPct: div(g('pressTO'), g('faced')), fbBrk: g('fbBrk'), fbBrkPts: g('fbBrkPts'), aftPoss: g('aftPoss'), aftPts: g('aftPts'), aftPpp: div(g('aftPts'), g('aftPoss')), aftFgm: g('aftFgm'), aftFga: g('aftFga'), aftTo: g('aftTo'),
       blobPoss: g('blobPoss'), blobPts: g('blobPts'), blobPpp: div(g('blobPts'), g('blobPoss')) };
   }
   /* defense by phase (Man, 23 Zone, 22 Press, 22 → 23, 90 Press, 90 → Man, Transition D), from the possession list */

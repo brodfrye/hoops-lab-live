@@ -16,11 +16,15 @@
   /* a press can only be set on a dead ball. A possession that starts live (defensive rebound, steal, opening tip) with a press
      selected is played in that press's half-court defense instead, or as Transition if it is tagged FB */
   const LIVE_HALF = { '22 press': '23 zone', '90 press': 'Man', 'Man Press': 'Man', 'Zone Press': 'Zone' };
-  const PHASES = [['Man', 'Man'], ['23 zone', '23 Zone'], ['22 press', '22 Press'], ['22→23', '22 → 23 Zone'], ['90 press', '90 Press'], ['90→Man', '90 → Man'], ['Transition', 'Transition D']];
+  /* report rows: one per defense. A press row covers the whole possession, before and after the break; the press-broken tap
+     still splits it inside the press section (turnovers before half court, broken %, what happened after the break) */
+  const PHASES = [['Man', 'Man'], ['23 zone', '23 Zone'], ['22 press', '22 Press → 23'], ['90 press', '90 Press → Man'], ['Transition', 'Transition D']];
+  /* names for the live screen, which still knows the moment the press is broken */
+  const LIVE_NAMES = { 'Man': 'Man', '23 zone': '23 Zone', '22 press': '22 Press', '22→23': '22 → 23 Zone', '90 press': '90 Press', '90→Man': '90 → Man', 'Transition': 'Transition D' };
   /* custom defenses added by the staff (e.g. 1-3-1). Each is { v: name, press: bool, half: defense a press falls back to,
      hidden: bool }. They are added to the shared lists in place, so every screen and report picks them up. A hidden defense
      stays known (old games that used it still report it) but is not offered on the live screen. */
-  const BASE_OUR_D = OUR_D.slice(), BASE_PHASES = PHASES.slice(), BASE_FALL = Object.assign({}, PRESS_FALLBACK), BASE_LIVE = Object.assign({}, LIVE_HALF);
+  const BASE_LIVE_NAMES = Object.assign({}, LIVE_NAMES), BASE_OUR_D = OUR_D.slice(), BASE_PHASES = PHASES.slice(), BASE_FALL = Object.assign({}, PRESS_FALLBACK), BASE_LIVE = Object.assign({}, LIVE_HALF);
   let CUSTOM = [];
   function setOurDefs(list) {
     const seen = {}; CUSTOM = (list || []).filter(x => x && x.v && !BASE_OUR_D.includes(x.v) && !seen[x.v] && (seen[x.v] = 1));
@@ -29,9 +33,11 @@
     Object.keys(PRESS_FALLBACK).forEach(k => delete PRESS_FALLBACK[k]); Object.assign(PRESS_FALLBACK, BASE_FALL);
     Object.keys(LIVE_HALF).forEach(k => delete LIVE_HALF[k]); Object.assign(LIVE_HALF, BASE_LIVE);
     const extra = [];
+    Object.keys(LIVE_NAMES).forEach(k => delete LIVE_NAMES[k]); Object.assign(LIVE_NAMES, BASE_LIVE_NAMES);
     CUSTOM.forEach(c => {
-      extra.push([c.v, c.v]);
-      if (c.press) { const half = c.half || 'Man', key = c.v + '→' + half; PRESS_FALLBACK[c.v] = key; LIVE_HALF[c.v] = half; extra.push([key, c.v + ' → ' + lab(half)]); }
+      LIVE_NAMES[c.v] = c.v;
+      if (c.press) { const half = c.half || 'Man', key = c.v + '→' + half; PRESS_FALLBACK[c.v] = key; LIVE_HALF[c.v] = half; extra.push([c.v, c.v + ' → ' + lab(half)]); LIVE_NAMES[key] = c.v + ' → ' + lab(half); }
+      else extra.push([c.v, c.v]);
     });
     PHASES.length = 0; BASE_PHASES.filter(p => p[0] !== 'Transition').concat(extra, BASE_PHASES.filter(p => p[0] === 'Transition')).forEach(p => PHASES.push(p));
   }
@@ -39,7 +45,7 @@
   const THEIR_D = ['Man', 'Man Press', 'Zone', 'Zone Press'];
   /* opponent defense, as our offense sees it: a press possession switches to its half-court defense when we break it */
   const OPP_FALLBACK = { 'Man Press': 'Man Press→Man', 'Zone Press': 'Zone Press→Zone' };
-  const OPP_PHASES = [['Man', 'Man'], ['Man Press', 'Man Press'], ['Man Press→Man', 'Man Press → Man'], ['Zone', 'Zone'], ['Zone Press', 'Zone Press'], ['Zone Press→Zone', 'Zone Press → Zone'], ['Press', 'Press (older games)'], ['Transition', 'Transition O']];
+  const OPP_PHASES = [['Man', 'Man'], ['Man Press', 'Man Press → Man'], ['Zone', 'Zone'], ['Zone Press', 'Zone Press → Zone'], ['Press', 'Press (older games)'], ['Transition', 'Transition O']];
   const TO_TYPES = [['Stolen dribble', 'steal'], ['Bad pass', 'pass'], ['Travel', 'dead'], ['Offensive foul', 'off'], ['Out of bounds', 'dead'], ['Violation', 'dead'], ['Other', 'dead']];
   const FOUL_TYPES = ['Shooting', 'Common', 'Offensive / charge', 'Loose ball', 'Technical', 'Intentional / flagrant'];
   const OB_RESULTS = [['Good', 'good'], ['Forced pickup', 'fpu'], ['Beat left', 'bl'], ['Beat right', 'br'], ['Straight line', 'sl']];
@@ -268,7 +274,7 @@
       case 'ourD': { d.ourD = ev.v; const v = freshStart(d, 'o', ev.v); d.dph = v; markPhase(d, v); say('Our D: ' + ev.v); break; }
       case 'pbrk': {
         const fb = PRESS_FALLBACK[d.dph];
-        if (d.poss === 'o' && fb) { say(((PHASES.find(x => x[0] === d.dph) || [0, d.dph])[1]) + ' broken · crossed half court'); d.dph = fb; d.cur.broken = true; markPhase(d, fb); }
+        if (d.poss === 'o' && fb) { say((LIVE_NAMES[d.dph] || d.dph) + ' broken · crossed half court'); d.dph = fb; d.cur.broken = true; markPhase(d, fb); }
         break;
       }
       case 'theirD': { d.theirD = ev.v; const v = freshStart(d, 'w', ev.v); d.oph = v; markPhase(d, v, 'w'); say('Their D: ' + ev.v); break; }
@@ -334,7 +340,10 @@
   }
   /* the phases one defensive possession counts for: { phase: segment } (FB-tagged = all of it as Transition) */
   function possPhases(x) {
-    const segs = x.segs || {};
+    const raw = x.segs || {}, back = {};
+    Object.keys(PRESS_FALLBACK).forEach(p => { back[PRESS_FALLBACK[p]] = p; }); Object.keys(OPP_FALLBACK).forEach(p => { back[OPP_FALLBACK[p]] = p; });
+    let segs = raw;
+    if (Object.keys(raw).some(k => back[k])) { segs = {}; Object.keys(raw).forEach(k => { const kk = back[k] || k; addDef(segs[kk] || (segs[kk] = blankDef()), raw[k]); }); }
     if (normPlay(x.play) !== 'FB') return segs;
     const z = blankDef(); Object.keys(segs).forEach(k => addDef(z, segs[k]));
     // FB from a set press (dead-ball start) is the press failing: the whole possession stays with the press. Otherwise it is transition.
@@ -342,11 +351,12 @@
   }
   function defAgg(d, t) {
     t = t || 'o'; const FB = t === 'o' ? PRESS_FALLBACK : OPP_FALLBACK;
-    const out = {}, get = s => out[s] || (out[s] = Object.assign(blankDef(), { poss: 0, faced: 0, broken: 0, pressTO: 0, fbBrk: 0, fbBrkPts: 0, blobPoss: 0, blobPts: 0 }));
+    const out = {}, get = s => out[s] || (out[s] = Object.assign(blankDef(), { poss: 0, faced: 0, broken: 0, pressTO: 0, fbBrk: 0, fbBrkPts: 0, aftPoss: 0, aftPts: 0, aftFgm: 0, aftFga: 0, aftTo: 0, blobPoss: 0, blobPts: 0 }));
     defPossList(d, t).forEach(x => {
       const ph = possPhases(x), keys = Object.keys(ph);
       keys.forEach(k => { const z = get(k); z.poss++; addDef(z, ph[k]); });
-      if (FB[x.dStart]) { const z = get(x.dStart), fb = normPlay(x.play) === 'FB'; z.faced++; if (x.broken || fb) { z.broken++; if (fb) { z.fbBrk++; z.fbBrkPts += x.pts; } } else if ((x.segs[x.dStart] || {}).to) z.pressTO++; }
+      if (FB[x.dStart]) { const z = get(x.dStart), fb = normPlay(x.play) === 'FB'; z.faced++; if (x.broken || fb) { z.broken++; if (fb) { z.fbBrk++; z.fbBrkPts += x.pts; } } else if ((x.segs[x.dStart] || {}).to) z.pressTO++;
+        const af = x.segs[FB[x.dStart]]; if (x.broken && af && !fb) { z.aftPoss++; z.aftPts += af.pts; z.aftFgm += af.fgm; z.aftFga += af.fga; z.aftTo += af.to; } } // what the half-court defense gave up after the break
       if (normPlay(x.play) === 'BLOB') { const z = get(keys[0]); z.blobPoss++; z.blobPts += x.pts; }
     });
     return out;
@@ -399,6 +409,7 @@
     ['possList', 'shots', 'toList', 'evals', 'log'].forEach(k => { d[k] = (dF[k] || []).filter(x => x.half === 2); });
     d.halfOnly = 2; return d;
   }
-  const api = { setOurDefs, ourDefs, BASE_OUR_D, THEIR_PHASES: OPP_PHASES, OPP_FALLBACK, halfState, PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, RETIRED, LIVE_HALF, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
+  const phaseName = k => LIVE_NAMES[k] || (OPP_PHASES.find(p => p[0] === k) || [0, k])[1];
+  const api = { phaseName, setOurDefs, ourDefs, BASE_OUR_D, THEIR_PHASES: OPP_PHASES, OPP_FALLBACK, halfState, PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, RETIRED, LIVE_HALF, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
   if (typeof module !== 'undefined') module.exports = api; else root.HLE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
