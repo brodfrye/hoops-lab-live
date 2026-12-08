@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '2.3.1';
+  const APP_VERSION = '2.4.0';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -963,13 +963,61 @@
   function rvPick(title, ids, then) { S.review.pick = { title, ids, then }; render(); }
   function rvGrade(title, opts, then) { S.review.pick = { title, opts, then }; render(); }
   function rvPlayers(g, t) { const on = (t === 'w' ? g.rec.onW : g.rec.onO) || [], rest = (t === 'w' ? S.game.ours : S.game.opp).roster.map(r => r.id).filter(id => P(id) && !on.includes(id)); return on.filter(id => P(id)).sort((a, b) => E.byNum(P(a), P(b))).concat(rest.sort((a, b) => E.byNum(P(a), P(b)))); }
-  function rvAddEval(g, k) {
-    const lab = { defl: 'Deflection', lb: 'Loose ball recovered', ob: 'On-ball defense' }[k];
+  function rvAddEval(g, k, afterId) {
+    const at = afterId || rvInside(g), lab = { defl: 'Deflection', lb: 'Loose ball recovered', ob: 'On-ball defense' }[k];
     rvPick(lab + ' · which ' + S.game.ours.short + ' player?', rvPlayers(g, 'w'), pid => {
-      if (k === 'defl' || k === 'lb') return quickInsert(rvInside(g), [{ k, pid }]);
-      rvGrade(lab + ' · ' + tag(P(pid)), E.OB_RESULTS, r => quickInsert(rvInside(g), [{ k, pid, r }]));
+      if (k === 'defl' || k === 'lb') return quickInsert(at, [{ k, pid }]);
+      rvGrade(lab + ' · ' + tag(P(pid)), E.OB_RESULTS, r => quickInsert(at, [{ k, pid, r }]));
     });
   }
+  /* "+" on a play: add a missed play right after it */
+  function rvAddHere(g, afterId) {
+    const opts = [['Play on the court', 'court']].concat(g.rec.team === 'o' ? [['Deflection', 'defl'], ['Loose ball', 'lb'], ['On-ball D', 'ob']] : []);
+    rvGrade('Add a play after this one', opts, v => { if (v === 'court') { startInsert(afterId); toast('Enter the play on the court · tap Done to come back'); } else rvAddEval(g, v, afterId); });
+  }
+  /* drag a play to a new spot: it gets an order value between its new neighbours and the game replays */
+  /* keep the review on the possession the moved play now belongs to */
+  function rvFollow(id) { if (!S.review || S.review.mode !== 'film') return; const j = rvGroups().findIndex(g => g.ids.includes(id)); if (j >= 0) S.review.i = j; }
+  async function rvMove(id, beforeId) {
+    const ev = S.events.find(e => e.id === id); if (!ev || id === beforeId) return;
+    const rest = S.events.filter(e => e !== ev);
+    let i = beforeId ? rest.findIndex(e => e.id === beforeId) : -1;
+    if (i < 0) return;
+    const prev = rest[i - 1], next = rest[i];
+    ev.seq = prev ? (prev.seq + next.seq) / 2 : next.seq - 1; ev.filmEdit = true;
+    await DB.put('events', ev); S.events.sort((a, b) => a.seq - b.seq); S.d = E.replay(S.game, S.events); rvFollow(id); render(); toast('Moved · stats recalculated');
+  }
+  async function rvMoveAfter(id, afterId) {
+    const ev = S.events.find(e => e.id === id); if (!ev || id === afterId) return;
+    const rest = S.events.filter(e => e !== ev), i = rest.findIndex(e => e.id === afterId); if (i < 0) return;
+    const prev = rest[i], next = rest[i + 1];
+    ev.seq = next ? (prev.seq + next.seq) / 2 : prev.seq + 1; ev.filmEdit = true;
+    await DB.put('events', ev); S.events.sort((a, b) => a.seq - b.seq); S.d = E.replay(S.game, S.events); rvFollow(id); render(); toast('Moved · stats recalculated');
+  }
+  /* touch drag on the ≡ handle (pointer events, so it works on the iPad) */
+  (function dragSetup() {
+    let drag = null;
+    document.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.rvdrag'); if (!h) return;
+      const row = h.closest('[data-evid]'); if (!row) return;
+      e.preventDefault(); h.setPointerCapture && h.setPointerCapture(e.pointerId);
+      drag = { id: row.dataset.evid, row, y0: e.clientY, h };
+      row.style.zIndex = 5; row.style.position = 'relative'; row.style.boxShadow = '0 8px 24px rgba(0,0,0,.5)'; row.style.background = '#22303F';
+    });
+    document.addEventListener('pointermove', e => { if (!drag) return; e.preventDefault(); drag.row.style.transform = 'translateY(' + (e.clientY - drag.y0) + 'px)'; });
+    const end = e => {
+      if (!drag) return; const dg = drag; drag = null;
+      dg.row.style.transform = ''; dg.row.style.boxShadow = ''; dg.row.style.background = ''; dg.row.style.zIndex = '';
+      const rows = [...document.querySelectorAll('#rvrows [data-evid]')].filter(r => r !== dg.row);
+      if (Math.abs(e.clientY - dg.y0) < 8) return;
+      let bi = rows.findIndex(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+      // nothing goes above the opening tip, halftime or the final horn
+      const lastFixed = rows.map(r => r.dataset.fixed === '1').lastIndexOf(true);
+      if (bi >= 0 && bi <= lastFixed) bi = lastFixed + 1 < rows.length ? lastFixed + 1 : -1;
+      if (bi >= 0) rvMove(dg.id, rows[bi].dataset.evid); else if (rows.length) rvMoveAfter(dg.id, rows[rows.length - 1].dataset.evid);
+    };
+    document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+  })();
   function vFilm() {
     const d = S.d, gs = rvGroups(), R = S.review, rv = S.game.reviewed || (S.game.reviewed = {});
     if (!gs.length) return '<div class="overlay"><div class="row"><h1>Film review</h1><button class="btn pri" style="margin-left:auto" ' + A(closeReview) + '>Done</button></div><p class="muted">No possessions tracked yet.</p></div>';
@@ -999,17 +1047,19 @@
           extra += '<button class="chipd" style="height:36px;' + (a ? 'border:2px solid var(--ink);background:#2A3644;font-weight:800' : '') + '" ' + A(() => openEdit(ev.id)) + '>' + (a ? 'Ast #' + esc(P(a.pid).num) + ' · change' : '+ Assist') + '</button>'; }
       }
       if (isPress && !house && g.idx[ev.id] < g.idx[g.last] && !(brk && S.events.indexOf(brk) < S.events.indexOf(ev))) extra += '<button class="chipd" style="height:36px;color:var(--amber);border-color:var(--amber)" ' + A(() => rvSetBreak(g, ev.id)) + '>Press broken after this</button>';
-      return '<div class="listrow" style="padding:0;gap:0;min-height:50px;overflow:hidden;' + (house ? 'opacity:.78' : '') + '"><span style="align-self:stretch;width:8px;background:' + c + ';flex:none"></span>' +
+      const fixed = ev.k === 'tip' || ev.k === 'half' || ev.k === 'final';
+      return '<div class="listrow" data-evid="' + esc(ev.id) + '" data-fixed="' + (fixed ? 1 : 0) + '" style="padding:0;gap:0;min-height:50px;overflow:hidden;' + (house ? 'opacity:.78' : '') + '"><span style="align-self:stretch;width:8px;background:' + c + ';flex:none"></span>' +
+        (fixed ? '<span style="width:34px;flex:none"></span>' : '<span class="rvdrag" title="Drag to move" style="width:34px;flex:none;align-self:stretch;display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--ink2);touch-action:none;cursor:grab">≡</span>') +
         '<span style="width:58px;flex:none;text-align:center;font-size:12px;color:var(--ink2)">' + (l.clock != null ? E.fmtClock(l.clock) : '') + '</span>' +
         '<span style="width:112px;flex:none;font-weight:800;font-size:15px">' + esc(actLabel(ev, l) || ACT[ev.k] || ev.k) + '</span>' +
         '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;padding:6px 0"><span style="font-size:14px;color:var(--ink2)">' + esc(l.text || ((ev.k === 'pbrk' || ev.k === 'obrk') ? 'no effect · this possession is not in a press' : ev.k)) + (ev.film ? ' <b style="color:#3DD6A0">· added</b>' : ev.filmEdit ? ' <b style="color:#3DD6A0">· fixed</b>' : '') + '</span>' + (extra ? '<span class="row" style="gap:4px;flex-wrap:wrap">' + extra + '</span>' : '') + '</span>' +
-        '<span class="row" style="gap:4px;flex:none;padding:0 8px">' + (EDITABLE[ev.k] ? '<button class="btn sm" ' + A(() => openEdit(ev.id)) + '>Edit</button>' : '') +
+        '<span class="row" style="gap:4px;flex:none;padding:0 8px"><button class="btn sm" title="Add a play after this one" ' + A(() => rvAddHere(g, ev.id)) + '>+</button>' + (EDITABLE[ev.k] ? '<button class="btn sm" ' + A(() => openEdit(ev.id)) + '>Edit</button>' : '') +
         '<button class="btn sm warn" aria-label="Remove" ' + A(() => confirmBox('Remove this play? "' + (l.text || ev.k) + '"', () => dropEvents([ev.id]))) + '>✕</button></span></div>';
     }).join('');
     // film-only adds
     const fb = (lab, fn) => '<button class="btn" style="height:52px;font-size:15px" ' + A(fn) + '>' + lab + '</button>';
     const adds = (t === 'o' ? [fb('Deflection', () => rvAddEval(g, 'defl')), fb('Loose ball', () => rvAddEval(g, 'lb')), fb('On-ball D', () => rvAddEval(g, 'ob'))] : [])
-      .concat([fb('Any other play…', () => { startInsert(g.last); toast('Enter the play on the court · tap Done to come back'); })]);
+      .concat([fb('Any other play…', () => { startInsert(rvInside(g)); toast('Enter the play on the court · tap Done to come back'); })]);
     // possession list (current half)
     const list = gs.map((x, j) => x.rec.half !== r.half ? '' : '<button class="listrow" style="min-height:40px;padding:4px 8px;gap:6px;text-align:left;' + (j === ci ? 'border:2px solid var(--ink)' : '') + '" ' + A(() => go(j)) + '><span style="width:6px;align-self:stretch;background:' + col(x.rec.team) + '"></span><span style="flex:1;font-size:13px">' + E.fmtClock((logOf(x.first).clock) || 0) + ' · ' + esc(tn(x.rec.team)) + ' ' + (x.rec.pts ? '+' + x.rec.pts : '0') + '</span>' + (rv[x.key] ? '<b style="color:#3DD6A0">✓</b>' : '') + '</button>').join('');
     // picker
@@ -1032,8 +1082,8 @@
       '<div class="row" style="gap:6px"><span class="lbl" style="width:120px">' + (t === 'o' ? 'Our D' : 'Their D') + '</span>' + dChips +
       (isPress ? '<span class="small" style="margin-left:8px;color:var(--amber)">' + (brk ? 'Broken (' + (t === 'o' ? 'they' : 'we') + ' crossed half court) · <a href="#" ' + A(() => rvSetBreak(g, null)) + '>not broken</a>' : 'Not broken · tap "Press broken after this" on a play') + '</span>' : '') + '</div>' +
       '<div class="row" style="gap:6px"><span class="lbl" style="width:120px">Possession</span>' + tagChips + '<span class="small muted">tap again to clear</span></div></div>' +
-      rows +
-      '<div class="card" style="gap:8px"><h2>Add a missed play</h2><div class="row" style="gap:6px;flex-wrap:wrap">' + adds.join('') + '</div><span class="small muted">' + (t === 'o' ? 'Player defense plays go inside this possession. ' : '') + '"Any other play" opens the court to enter a missed shot, rebound, turnover or foul.</span></div>' +
+      '<div id="rvrows" style="display:flex;flex-direction:column;gap:8px">' + rows + '</div>' +
+      '<div class="card" style="gap:8px"><h2>Add a missed play</h2><div class="row" style="gap:6px;flex-wrap:wrap">' + adds.join('') + '</div><span class="small muted">' + (t === 'o' ? 'Player defense plays go inside this possession. ' : '') + '"Any other play" goes in before the possession\'s last play. Tap + on a play to add right after it; drag ≡ to move a play.</span></div>' +
       '</div>' +
       '<div style="display:flex;flex-direction:column;gap:8px;min-height:0"><div class="lbl">' + (r.half > 1 ? '2nd' : '1st') + ' half possessions</div><div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:4px">' + list + '</div></div></div>' +
       '<div class="row" style="flex-wrap:nowrap;gap:10px"><button class="btn" style="height:60px;width:150px;font-size:17px" ' + (ci ? '' : 'disabled ') + A(() => go(ci - 1)) + '>◀ Prev</button>' +
@@ -1107,7 +1157,7 @@
       '</div></div>';
   }
   /* ---------- fixing plays: edit details, add missed plays in the right spot ---------- */
-  const EDITABLE = { shot: 1, reb: 1, to: 1, foul: 1, ast: 1, blk: 1, defl: 1, lb: 1, ob: 1, charge: 1, boxout: 1 };
+  const EDITABLE = { shot: 1, reb: 1, to: 1, foul: 1, ast: 1, blk: 1, defl: 1, lb: 1, ob: 1, charge: 1, boxout: 1, ft: 1, fdrawn: 1, timeout: 1, ptype: 1, dfix: 1 };
   function startInsert(afterId) {
     if (S.insert) { toast('Tap Done on the yellow bar first'); return; }
     const pos = S.events.findIndex(e => e.id === afterId) + 1; if (pos <= 0) return;
@@ -1144,13 +1194,22 @@
       body = pick('Shooter', team, dr.pid, v => { dr.pid = v; if (ed.ast === v) ed.ast = null; }) +
         choose('Shot value', [['2PT', false], ['3PT', true]], !!dr.three, v => { dr.three = v; }) +
         choose('Play type', [['Half court', null]].concat(E.PLAY_TYPES.map(x => [x, x])), dr.play || null, v => { dr.play = v; }) +
-        (dr.made ? pick('Assist', team, ed.ast, v => { ed.ast = v === dr.pid ? null : v; }, [['No assist', null]]) : '<div class="small muted">Make / miss can\'t be changed here because it changes who had the ball next. Remove the shot and use "Add missed play" instead.</div>');
+        choose('Result', [['Made', 'm'], ['Missed', 'x'], ['Blocked', 'b']], dr.made ? 'm' : dr.blocked ? 'b' : 'x', v => { dr.made = v === 'm'; dr.blocked = v === 'b'; if (v !== 'm') ed.ast = null; }) +
+        (dr.made ? pick('Assist', team, ed.ast, v => { ed.ast = v === dr.pid ? null : v; }, [['No assist', null]]) : '<div class="small muted">A miss needs a rebound after it; check the next play after saving.</div>');
     } else if (dr.k === 'reb') body = pick('Rebound by (' + tn(team) + ')', team, dr.pid || null, v => { dr.pid = v; }, [[tn(team) + ' team rebound', null]]);
     else if (dr.k === 'to') {
-      body = pick('Turnover by (' + tn(team) + ')', team, dr.pid, v => { dr.pid = v; });
+      const tys = E.TO_TYPES.map(([lab]) => [lab, lab]); if (dr.ty && !tys.some(x => x[1] === dr.ty)) tys.push([dr.ty, dr.ty]);
+      body = pick('Turnover by (' + tn(team) + ')', team, dr.pid, v => { dr.pid = v; }) + choose('Type', tys, dr.ty, v => { dr.ty = v; });
       if (dr.stealer !== undefined && /Stolen|Bad pass/.test(dr.ty)) body += pick('Caused by (' + tn(E.other(team)) + ')', E.other(team), dr.stealer || null, v => { dr.stealer = v; }, [['No steal', null], ['Team / unsure', 'team']]);
     } else if (dr.k === 'foul') body = dr.bench ? '<p class="muted">Bench technicals can only be removed.</p>' : pick('Foul by (' + tn(team) + ') · ' + dr.ty, team, dr.pid || null, v => { dr.pid = v; }, [['Player unknown', null]]);
     else if (dr.k === 'ob') body = pick('Defender', 'w', dr.pid, v => { dr.pid = v; }) + choose('On-ball result', E.OB_RESULTS.map(([lab, r]) => [lab, r]), dr.r, v => { dr.r = v; });
+    else if (dr.k === 'ft') {
+      const fts = dr.fts || (dr.fts = E.ftList(dr).slice());
+      body = pick('Shooter', team, dr.pid, v => { dr.pid = v; }) + fts.map((x, i) => choose('Free throw ' + (i + 1), [['Made', 1], ['Missed', 0]], x ? 1 : 0, v => { fts[i] = v; })).join('') +
+        '<div class="small muted">The number of free throws can\'t change here; remove the trip and add it again if it was wrong.</div>';
+    } else if (dr.k === 'timeout') body = choose('Called by', [[tn('w'), 'w'], [tn('o'), 'o']], dr.team, v => { dr.team = v; }) + choose('Timeout', [['Full', 0], ['30-second', 1]], dr.kind, v => { dr.kind = v; });
+    else if (dr.k === 'ptype') body = choose('Possession tag', E.PLAY_TYPES.map(x => [x, x]), E.normPlay(dr.v), v => { dr.v = v; });
+    else if (dr.k === 'dfix') body = choose(dr.team === 'o' ? 'Our defense this possession' : 'Their defense this possession', (dr.team === 'o' ? E.OUR_D : E.THEIR_D).map(x => [x, x]), dr.v, v => { dr.v = v; });
     else body = pick('Player', team, dr.pid, v => { dr.pid = v; });
     const title = (S.d.log.find(l => l.id === ed.id) || {}).text || '';
     return '<div class="overlay"><div class="row"><h1>Edit play</h1><span class="muted" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(title) + '</span><button class="btn ghost" ' + A(() => { S.edit = null; S.overlay = S.review ? 'review' : 'plays'; render(); }) + '>Cancel</button><button class="btn pri" style="min-width:140px;height:52px" ' + A(saveEdit) + '>Save</button></div>' +
