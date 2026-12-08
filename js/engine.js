@@ -17,6 +17,25 @@
      selected is played in that press's half-court defense instead, or as Transition if it is tagged FB */
   const LIVE_HALF = { '22 press': '23 zone', '90 press': 'Man', 'Man Press': 'Man', 'Zone Press': 'Zone' };
   const PHASES = [['Man', 'Man'], ['23 zone', '23 Zone'], ['22 press', '22 Press'], ['22→23', '22 → 23 Zone'], ['90 press', '90 Press'], ['90→Man', '90 → Man'], ['Transition', 'Transition D']];
+  /* custom defenses added by the staff (e.g. 1-3-1). Each is { v: name, press: bool, half: defense a press falls back to,
+     hidden: bool }. They are added to the shared lists in place, so every screen and report picks them up. A hidden defense
+     stays known (old games that used it still report it) but is not offered on the live screen. */
+  const BASE_OUR_D = OUR_D.slice(), BASE_PHASES = PHASES.slice(), BASE_FALL = Object.assign({}, PRESS_FALLBACK), BASE_LIVE = Object.assign({}, LIVE_HALF);
+  let CUSTOM = [];
+  function setOurDefs(list) {
+    const seen = {}; CUSTOM = (list || []).filter(x => x && x.v && !BASE_OUR_D.includes(x.v) && !seen[x.v] && (seen[x.v] = 1));
+    const lab = k => (PHASES.find(p => p[0] === k) || BASE_PHASES.find(p => p[0] === k) || CUSTOM.map(c => [c.v, c.v]).find(p => p[0] === k) || [k, k])[1];
+    OUR_D.length = 0; BASE_OUR_D.concat(CUSTOM.filter(c => !c.hidden).map(c => c.v)).forEach(v => OUR_D.push(v));
+    Object.keys(PRESS_FALLBACK).forEach(k => delete PRESS_FALLBACK[k]); Object.assign(PRESS_FALLBACK, BASE_FALL);
+    Object.keys(LIVE_HALF).forEach(k => delete LIVE_HALF[k]); Object.assign(LIVE_HALF, BASE_LIVE);
+    const extra = [];
+    CUSTOM.forEach(c => {
+      extra.push([c.v, c.v]);
+      if (c.press) { const half = c.half || 'Man', key = c.v + '→' + half; PRESS_FALLBACK[c.v] = key; LIVE_HALF[c.v] = half; extra.push([key, c.v + ' → ' + lab(half)]); }
+    });
+    PHASES.length = 0; BASE_PHASES.filter(p => p[0] !== 'Transition').concat(extra, BASE_PHASES.filter(p => p[0] === 'Transition')).forEach(p => PHASES.push(p));
+  }
+  const ourDefs = () => CUSTOM.slice();
   const THEIR_D = ['Man', 'Man Press', 'Zone', 'Zone Press'];
   /* opponent defense, as our offense sees it: a press possession switches to its half-court defense when we break it */
   const OPP_FALLBACK = { 'Man Press': 'Man Press→Man', 'Zone Press': 'Zone Press→Zone' };
@@ -377,6 +396,6 @@
     ['possList', 'shots', 'toList', 'evals', 'log'].forEach(k => { d[k] = (dF[k] || []).filter(x => x.half === 2); });
     d.halfOnly = 2; return d;
   }
-  const api = { THEIR_PHASES: OPP_PHASES, OPP_FALLBACK, halfState, PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, RETIRED, LIVE_HALF, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
+  const api = { setOurDefs, ourDefs, BASE_OUR_D, THEIR_PHASES: OPP_PHASES, OPP_FALLBACK, halfState, PHASES, defAgg, defPossList, possPhases, halfSums, HALF_KEYS, normPlay, PRESS_FALLBACK, ftList, PLAY_TYPES, byNum, RETIRED, LIVE_HALF, RULES, OUR_D, THEIR_D, TO_TYPES, FOUL_TYPES, OB_RESULTS, other, isThree, zoneOf, zoneName, parseClock, fmtClock, newState, apply, replay, foulNext, teamTotals, pppBy, tag };
   if (typeof module !== 'undefined') module.exports = api; else root.HLE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

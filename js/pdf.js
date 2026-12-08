@@ -40,10 +40,10 @@
   }
   /* defense by phase for PDFs: results table + rebounding / second-chance table, one row per defense used */
   /* where the numbers come from: the live bench feed, plus any fixes made afterward (retired categories never count) */
-  function sourceText(evs) {
+  function sourceText(evs, game) {
     const live = e => !E.RETIRED[e.k];
-    const n = evs.filter(e => live(e) && (e.film || e.filmEdit || e.inserted)).length;
-    return 'Source: live bench feed' + (n ? ' · ' + n + ' play' + (n > 1 ? 's' : '') + ' added or corrected through edits' : '') + '. Only statistics that were recorded are shown.';
+    const n = evs.filter(e => live(e) && (e.film || e.filmEdit || e.inserted)).length, v = Object.keys((game && game.reviewed) || {}).length;
+    return 'Source: live bench feed' + (v ? ' · ' + v + ' possessions verified in film review' : '') + (n ? ' · ' + n + ' play' + (n > 1 ? 's' : '') + ' added or corrected through edits' : '') + '. Only statistics that were recorded are shown.';
   }
   /* a cell that carries no tracked information */
   const blankCell = v => v == null || v === '' || v === '—' || v === 0 || /^(0|0-0|0-0 \(—\)|0 \(0\)|0 \(—\)|0 \(0%\)|0 of 0 \(—\)|0 \(0\.00\)|— \(—\))$/.test(String(v));
@@ -222,7 +222,7 @@
     // what the numbers come from: live bench tracking, and anything verified or added in film review
     function sourceNote() {
       const evs = (extra && extra.events) || [];
-      const txt = sourceText(evs);
+      const txt = sourceText(evs, game);
       const pages = doc.internal.getNumberOfPages(); doc.setPage(pages);
       doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
       doc.text(txt, M, doc.internal.pageSize.getHeight() - 24);
@@ -523,7 +523,7 @@
 
     {
       doc.setFont('helvetica', 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED);
-      ensure(14); doc.text(sourceText(extra.events || []), M, y + 8); y += 14;
+      ensure(14); doc.text(sourceText(extra.events || [], game), M, y + 8); y += 14;
     }
     // 6. Definitions
     doc.addPage(); y = M;
