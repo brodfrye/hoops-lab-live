@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const localDate = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
   const uid = p => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.4.1';
   const seasonOf = date => { const y = +String(date).slice(0, 4), m = +String(date).slice(5, 7); return m >= 7 ? y + '-' + String((y + 1) % 100).padStart(2, '0') : (y - 1) + '-' + String(y % 100).padStart(2, '0'); };
   const LEVEL_SEC = { varsity: 18 * 60, jv: 16 * 60 };
   const OPP_COLORS = ['#4C9AFF', '#3DD6A0', '#B18CFF', '#FFC857', '#E8E8E8', '#FF9F43'];
@@ -192,12 +192,18 @@
       '<button class="btn" ' + A(() => { S.defsBack = 'home'; S.view = 'defs'; render(); }) + '>Our defenses</button>' +
       '<button class="btn" ' + A(() => { S.view = 'backup'; render(); }) + '>Backup &amp; restore</button>' +
       '<button class="btn pri" ' + A(startSetup) + '>New ' + LEVEL_NAME[S.level] + ' game</button></span></header>' +
-      '<div class="panel bar ctx" style="gap:8px"><span class="lbl">Team</span>' + lvBtn('varsity') + lvBtn('jv') + '<button class="btn sm pri" style="margin-left:10px;min-width:150px" ' + A(() => openSeason()) + '>' + LEVEL_NAME[S.level] + ' season stats</button><span class="small muted" style="margin-left:12px">Rosters, games, opponents and stats are kept separate for each team</span><span class="small muted" style="margin-left:auto;text-align:right">v' + APP_VERSION + ' · ' + storageText() + '</span></div>' +
+      '<div class="panel bar ctx" style="gap:8px"><span class="lbl">Team</span>' + lvBtn('varsity') + lvBtn('jv') + '<button class="btn sm pri" style="margin-left:10px;min-width:150px" ' + A(() => openSeason()) + '>' + LEVEL_NAME[S.level] + ' season stats</button><span class="small muted" style="margin-left:12px">Rosters, games, opponents and stats are kept separate for each team</span><span class="small muted" style="margin-left:auto;text-align:right">v' + APP_VERSION + ' · ' + storageText() + '</span><button class="btn sm" style="margin-left:8px" ' + A(checkUpdate) + '>Check for updates</button></div>' +
       '<div class="scroll" style="flex:1;display:flex;flex-direction:column;gap:8px">' +
       (our.roster.length < 5 ? '<div class="listrow" style="border-color:var(--amber)"><div style="flex:1">Add the ' + LEVEL_NAME[S.level] + ' roster first (at least 5 players), or try the app with sample teams.</div><button class="btn" ' + A(demoGame) + '>Try a sample game</button></div>' : '') +
       '<h2 style="margin-top:6px">' + LEVEL_NAME[S.level] + ' games · ' + (S.level === 'jv' ? '16-minute halves' : '18-minute halves') + '</h2>' + games +
       '<h2 style="margin-top:10px">' + LEVEL_NAME[S.level] + ' opponents</h2>' + (levelOpps().map(t => '<div class="listrow"><span class="sw" style="background:' + t.color + '"></span><div style="flex:1;font-weight:700">' + esc(t.name) + ' <span class="small muted">' + t.roster.length + ' players</span></div><button class="btn" ' + A(() => { S.teamEdit = { id: t.id, text: rosterText(t), name: t.name, short: t.short, color: t.color, ours: false }; S.view = 'team'; render(); }) + '>Edit</button></div>').join('') || '<p class="muted">Opponents are added when you set up a game.</p>') +
       '</div>';
+  }
+  async function checkUpdate() {
+    if (!window.HLUpdate) { toast('Updates are checked when the app opens online'); return; }
+    toast('Checking…');
+    try { const found = await window.HLUpdate(); toast(found ? 'New version found · the app will reload in a moment' : 'You have the latest version (v' + APP_VERSION + ')'); }
+    catch (e) { toast('Could not reach the site · check the connection'); }
   }
   function storageText() { return S.persist === 'granted' ? 'Offline ready · storage protected' : S.persist === 'denied' ? 'Offline ready · add to Home Screen to protect storage' : 'Offline ready'; }
   function rosterText(t) { return t.roster.map(p => p.num + ' ' + p.name).join('\n'); }
@@ -736,7 +742,7 @@
     }
     if (o === 'menu') {
       if (S.insert) return '<div class="overlay"><div class="row"><h1>Adding missed plays</h1>' + closeBtn() + '</div><p class="muted">Finish adding plays first, then the menu, reports and play list come back.</p><button class="btn pri" style="height:56px;max-width:320px" ' + A(endInsert) + '>Done adding plays</button></div>';
-      return '<div class="overlay"><div class="row"><h1>Game menu</h1>' + closeBtn() + '</div><div class="grid2" style="flex:1;align-content:start">' +
+      return '<div class="overlay"><div class="row"><h1>Game menu</h1><span class="small muted">v' + APP_VERSION + '</span><button class="btn sm" ' + A(checkUpdate) + '>Check for updates</button>' + closeBtn() + '</div><div class="grid2" style="flex:1;align-content:start">' +
         '<div class="card"><h2>Tracking</h2><button class="btn" style="' + (DET() ? 'border:2px solid var(--amber)' : '') + '" ' + A(async () => { S.game.detail = !DET(); await DB.put('games', S.game); S.overlay = null; render(); toast(DET() ? 'Player defense taps on' : 'Simple live tracking'); }) + '>Player defense taps: ' + (DET() ? 'ON' : 'OFF') + '</button><span class="small muted">OFF = fastest bench tracking. ON = tap a WHS player to log on-ball defense, deflections and loose balls, plus a missed box-out prompt after an opponent offensive rebound, and FB / BLOB on the shot popup.</span><button class="btn" ' + A(() => { S.overlay = 'defense'; render(); }) + '>Our defense breakdown</button><button class="btn" ' + A(() => { S.overlay = 'theirdef'; render(); }) + '>Their defense breakdown</button><button class="btn" ' + A(() => { S.overlay = null; S.defsBack = 'live'; S.view = 'defs'; render(); }) + '>Our defenses · add 1-3-1 etc.</button></div>' +
         '<div class="card"><h2>Game</h2>' + (!d.final && d.half === 1 ? '<button class="btn" ' + A(() => confirmBox('End the 1st half? Team fouls reset; the arrow team gets the ball.', () => { S.overlay = null; add({ k: 'half' }); })) + '>End 1st half</button>' : '') + (!d.final && d.half === 2 ? '<button class="btn" ' + A(() => confirmBox('End the game? You can still undo.', () => { S.overlay = null; add({ k: 'final' }); })) + '>End game (final)</button>' : '') +
         '<button class="btn" style="border:2px solid var(--amber)" ' + A(() => openFilm()) + '>Film review · possession by possession</button><button class="btn" ' + A(() => openReview()) + '>Defense check · one page</button><button class="btn" ' + A(() => { S.overlay = 'tosnap'; S.snapId = null; render(); }) + '>Snapshot since last timeout</button><button class="btn" ' + A(() => { S.overlay = 'plays'; render(); }) + '>All plays · fix a mistake</button><button class="btn ghost" ' + A(async () => { await loadAll(); S.view = 'home'; S.overlay = null; render(); }) + '>Home</button></div>' +

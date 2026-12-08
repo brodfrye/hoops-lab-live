@@ -137,8 +137,17 @@ table.box th:nth-child(-n+2),table.box td:nth-child(-n+2){text-align:left}
 <script src="js/pdf.js"></script>
 <script src="js/ui.js"></script>
 <script>
-if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
-  navigator.serviceWorker && navigator.serviceWorker.register('sw.js').catch(() => {});
+/* updates: check every launch and every time the app comes back to the front; when a new version takes over,
+   reload once (all game data is in IndexedDB, so nothing is lost) */
+if (navigator.serviceWorker && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  let reloading = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloading) return; reloading = true; location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    window.HLUpdate = () => reg.update().then(() => !!(reg.installing || reg.waiting));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+  }).catch(() => {});
 }
 </script>
 </body>
